@@ -16,11 +16,18 @@ HA_WWW="${HA_WWW:-/config/www}"
 echo "▶ Build..."
 npm run build
 
+VERSION=$(node -p "require('./package.json').version" 2>/dev/null || echo "dev")
+
 echo "▶ Kopiere dist/ha-mass-card.js zum Server..."
 scp dist/ha-mass-card.js "${HA_HOST}:/tmp/ha-mass-card.js"
 
 echo "▶ docker cp in Container ${HA_CONTAINER}:${HA_WWW}/..."
 ssh "$HA_HOST" "docker cp /tmp/ha-mass-card.js ${HA_CONTAINER}:${HA_WWW}/ha-mass-card.js && rm /tmp/ha-mass-card.js"
 
-echo "✓ Fertig. Browser-Cache leeren (Strg+Shift+R)."
-echo "  Lovelace-Ressource: /local/ha-mass-card.js (Typ: JavaScript-Modul)"
+echo "✓ Fertig (v${VERSION})."
+echo ""
+echo "  CACHE-BUSTING (sonst zeigt v.a. die iOS-App alte Stände!):"
+echo "  Lovelace-Ressource auf folgende URL setzen und die Versionsnummer bei jedem Deploy hochzählen:"
+echo "      /local/ha-mass-card.js?v=${VERSION}"
+echo "  (Einstellungen → Dashboards → Ressourcen → Eintrag bearbeiten — wirkt sofort, kein Neustart.)"
+echo "  In der Browser-Konsole bestätigt 'ha-mass-card vX.Y.Z', welcher Build geladen ist."

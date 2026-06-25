@@ -1,13 +1,46 @@
-import { LitElement, html, css, nothing, type PropertyValues } from "lit";
+import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { MassClient } from "./mass/client.js";
-import type { BrowseItem, CardConfig, Player, PlayerQueue, QueueItem } from "./mass/types.js";
+import { unsafeSVG } from "lit/directives/unsafe-svg.js";
+import { cardStyles } from "./styles.js";
+import { MassBackend } from "./backend/mass-backend.js";
+import { LmsHaBackend } from "./backend/lms-ha-backend.js";
+import { BackendRegistry } from "./backend/registry.js";
+import type { Backend } from "./backend/types.js";
+import { PlayerFeature } from "./mass/types.js";
+import type {
+  BrowseItem,
+  CardConfig,
+  HomeAssistant,
+  MediaItemImage,
+  Player,
+  PlayerQueue,
+  ProviderManifest,
+  QueueItem,
+  RepeatMode,
+} from "./mass/types.js";
+import "./editor/ha-mass-card-editor.js";
+import {
+  buildImageUrl,
+  chooseSelection,
+  httpBaseFromWsUrl,
+  normalizeMdi,
+  pickItemImage,
+  smartBrowseLayout,
+} from "./util.js";
+
+const CARD_VERSION = "0.10.1";
 
 type Tab = "playing" | "queue" | "browse";
+type BrowseLayout = "list" | "grid";
+/** Bild-Auflösung eines Browse-/Player-Items für Liste & Grid. */
+type Visual =
+  | { kind: "svg"; svg: string }
+  | { kind: "img"; url: string }
+  | { kind: "mdi"; icon: string };
 
 @customElement("ha-mass-card")
 export class HaMassCard extends LitElement {
-  @property({ attribute: false }) hass?: unknown;
+  @property({ attribute: false }) hass?: HomeAssistant;
   @property({ attribute: false }) config?: CardConfig;
 
   @state() private _connected = false;
@@ -15,28 +48,61 @@ export class HaMassCard extends LitElement {
   @state() private _players: Player[] = [];
   @state() private _queues: PlayerQueue[] = [];
   @state() private _queueItems: QueueItem[] = [];
-  @state() private _selectedQueueId: string | null = null;
+  @state() private _selectedPlayerId: string | null = null;
   @state() private _elapsed = 0;
   @state() private _tab: Tab = "playing";
   @state() private _playerMenuOpen = false;
   @state() private _browseItems: BrowseItem[] = [];
   @state() private _browseLoading = false;
-  @state() private _browseStack: { path: string | undefined; name: string }[] = [];
+  @state() private _browseStack: {
+    path: string | undefined;
+    name: string;
+    image?: MediaItemImage;
+  }[] = [];
   @state() private _browseError: string | null = null;
   @state() private _toast: string | null = null;
+  @state() private _groupDialogOpen = false;
+  @state() private _groupSelection = new Set<string>();
+  @state() private _dragIndex: number | null = null;
+  @state() private _dragOverIndex: number | null = null;
+  /** null = Smart-Default je Ebene; sonst manuell gewählt (pro Sitzung sticky). */
+  @state() private _browseViewOverride: BrowseLayout | null = null;
+  /** Provider-Domain → Manifest (Logos), einmal beim Connect geladen. */
+  @state() private _manifests = new Map<string, ProviderManifest>();
+  /** war schon einmal verbunden → bei Abbruch Inhalt behalten + Reconnect-Badge statt Blank. */
+  @state() private _everConnected = false;
 
-  private _client: MassClient | null = null;
+  private _backend: Backend | null = null;
+  /** url|token des aktiven Backends — verhindert Doppel-Init (B4). */
+  private _backendKey: string | null = null;
   private _unsubEvents?: () => void;
   private _progressTimer?: ReturnType<typeof setInterval>;
   private _toastTimer?: ReturnType<typeof setTimeout>;
   private _lastElapsedUpdated = 0;
   private _playbackSpeed = 1;
+  private _refreshTimer?: ReturnType<typeof setTimeout>;
+  private _pendingRefresh = { players: false, queues: false, items: false };
+  /** Optimistischer Power-Zustand pro Player bis zum nächsten echten Refresh. */
+  private _optimisticPower = new Map<string, boolean>();
   private _browseCache = new Map<string, BrowseItem[]>();
   private _browseGeneration = 0;
+  /** true, sobald der Nutzer aktiv einen Player gewählt hat → keine Auto-Korrektur mehr. */
+  private _userSelected = false;
 
   // --- HA Lovelace Card API ---
 
   setConfig(config: CardConfig): void {
+    const hasUrl = !!config && typeof config.url === "string" && !!config.url.trim();
+    const hasHaPlayers = !!config && Array.isArray(config.ha_players) && config.ha_players.length > 0;
+    if (!hasUrl && !hasHaPlayers) {
+      throw new Error(
+        "ha-mass-card: 'url' (Music-Assistant-WebSocket) oder 'ha_players' " +
+          "(LMS/HA-media_player-Entities) ist erforderlich.",
+      );
+    }
+    if (hasUrl && !/^wss?:\/\//.test(config.url as string)) {
+      throw new Error("ha-mass-card: 'url' muss mit ws:// oder wss:// beginnen.");
+    }
     this.config = config;
   }
 
@@ -44,99 +110,198 @@ export class HaMassCard extends LitElement {
     return { url: "ws://192.168.2.102:8095/ws" };
   }
 
+  static getConfigElement(): HTMLElement {
+    return document.createElement("ha-mass-card-editor");
+  }
+
+  /** Konfigurierte Card-Höhe in px (A2). */
+  private get _height(): number {
+    return this.config?.height ?? 500;
+  }
+
+  /** Masonry-Sizing: Höhe in 50-px-Einheiten. */
+  getCardSize(): number {
+    return Math.max(1, Math.round(this._height / 50));
+  }
+
+  /** Sections-View-Sizing (12-Spalten-Raster, ~56 px/Reihe) (A1). */
+  getGridOptions(): {
+    rows: number;
+    columns: number;
+    min_columns: number;
+    min_rows: number;
+  } {
+    return {
+      rows: Math.max(4, Math.round(this._height / 56)),
+      columns: 12,
+      min_columns: 6,
+      min_rows: 4,
+    };
+  }
+
   // --- Lifecycle ---
 
   connectedCallback(): void {
     super.connectedCallback();
     this._initClient();
+    window.addEventListener("keydown", this._onKeyDown);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this._cleanup();
+    window.removeEventListener("keydown", this._onKeyDown);
   }
+
+  /** ESC schließt offene Overlays (A3). */
+  private _onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key !== "Escape") return;
+    if (this._groupDialogOpen) this._groupDialogOpen = false;
+    else if (this._playerMenuOpen) this._playerMenuOpen = false;
+    else return;
+    e.stopPropagation();
+  };
 
   protected updated(changed: PropertyValues): void {
     if (changed.has("config")) {
-      const prev = changed.get("config") as CardConfig | undefined;
-      if (prev?.url !== this.config?.url || prev?.token !== this.config?.token) {
-        this._cleanup();
-        this._initClient();
-      }
+      // _initClient ist idempotent (Key-Guard) und räumt bei url/token-Wechsel selbst auf.
+      this._initClient();
+      this.style.setProperty("--mass-card-height", `${this._height}px`);
     }
+    // Lovelace setzt `hass` bei jeder State-Änderung neu — an die Backends weiterreichen,
+    // damit der LMS-Pfad (über `hass`) seinen State neu ableiten kann.
+    if (changed.has("hass")) this._backend?.updateHass?.(this.hass);
   }
 
   // --- Client init ---
 
   private async _initClient(): Promise<void> {
     const url = this.config?.url;
-    if (!url) return;
+    const haPlayers = this.config?.ha_players ?? [];
+    if (!url && haPlayers.length === 0) return;
+
+    // B6: Mixed-Content früh abfangen — HTTPS-Dashboard kann ws:// nicht laden.
+    if (
+      url &&
+      typeof location !== "undefined" &&
+      location.protocol === "https:" &&
+      url.startsWith("ws://")
+    ) {
+      this._error =
+        "HTTPS-Dashboard kann sich nicht zu ws:// verbinden (vom Browser blockiert). " +
+        "Music Assistant per wss:// (TLS) anbinden.";
+      this.requestUpdate();
+      return;
+    }
+
+    // B4: existiert für diese Konfiguration schon ein Backend → nicht erneut verbinden.
+    const key = `${url ?? ""}|${this.config?.token ?? ""}|${haPlayers.join(",")}`;
+    if (this._backend && this._backendKey === key) return;
+    this._cleanup();
+    this._backendKey = key;
 
     this._error = null;
-    const client = new MassClient(url, this.config?.token);
-    this._client = client;
+    const client = new BackendRegistry();
+    if (url) client.setMass(new MassBackend(url, this.config?.token));
+    if (haPlayers.length) client.setLms(new LmsHaBackend(haPlayers));
+    this._backend = client;
 
     client.onStateChange = () => {
-      if (this._client !== client) return;
+      if (this._backend !== client) return;
       this._connected = client.connected;
-      this._error = null;
-      if (client.connected) this._loadData(client);
+      if (client.connected) {
+        this._everConnected = true;
+        this._error = null;
+        this._loadData(client);
+      } else if (client.authFailed) {
+        // B5: Token ungültig → klare, finale Fehlermeldung (kein Reconnect-Loop).
+        this._error = client.lastError ?? "Authentifizierung fehlgeschlagen";
+      }
       this.requestUpdate();
     };
 
     this._unsubEvents = client.onEvent((event) => {
-      if (this._client !== client) return;
-      const ev = event.event;
-      if (ev === "queue_updated" || ev === "queue_added") this._refreshQueues();
-      if (ev === "queue_items_updated" && event.object_id === this._selectedQueueId)
-        this._refreshQueueItems(event.object_id);
-      if (ev === "queue_time_updated" && event.object_id === this._selectedQueueId) {
-        const data = event.data as { elapsed_time: number };
-        this._elapsed = data.elapsed_time;
-        this._lastElapsedUpdated = Date.now();
+      if (this._backend !== client) return;
+      // Refreshes bündeln: Gruppieren/Auflösen löst einen Event-Sturm aus —
+      // ohne Entprellung würde jeder Event ein players/all + queues/all auslösen
+      // und die WS-Verbindung fluten (führte zu sekundenlangen Hängern).
+      switch (event.kind) {
+        case "queues":
+          this._scheduleRefresh({ queues: true });
+          break;
+        case "queue-items":
+          if (event.playerId === this._selectedPlayerId) this._scheduleRefresh({ items: true });
+          break;
+        case "elapsed":
+          // rein lokaler State, kein Netzwerk-Refresh
+          if (event.playerId === this._selectedPlayerId) {
+            this._elapsed = event.elapsed;
+            this._lastElapsedUpdated = Date.now();
+          }
+          break;
+        case "players":
+          this._scheduleRefresh({ players: true });
+          break;
       }
-      if (ev === "player_updated" || ev === "player_added") this._refreshPlayers();
     });
+
+    // LMS-Backend mit dem aktuellen hass versorgen (markiert es als verbunden → initiales Laden).
+    client.updateHass(this.hass);
 
     try {
       await client.connect();
     } catch (err) {
-      if (this._client === client) this._error = String(err);
+      if (this._backend === client) this._error = String(err);
     }
   }
 
-  private async _loadData(client: MassClient): Promise<void> {
-    if (this._client !== client) return;
+  private async _loadData(client: Backend): Promise<void> {
+    if (this._backend !== client) return;
+    this._refreshManifests();
     await this._refreshPlayers();
     await this._refreshQueues();
-    if (!this._selectedQueueId) {
-      const preferred = this.config?.player_id;
-      const active = this._queues.find((q) => q.active && q.state !== "idle");
-      this._selectedQueueId = preferred ?? (active ?? this._queues[0])?.queue_id ?? null;
-    }
-    if (this._selectedQueueId) await this._refreshQueueItems(this._selectedQueueId);
+    this._ensureSelection();
+    if (this._selectedPlayerId) await this._refreshQueueItems(this._selectedPlayerId);
     this._startProgressTimer();
   }
 
   private _cleanup(): void {
     this._unsubEvents?.();
     this._unsubEvents = undefined;
-    const client = this._client;
-    this._client = null;
+    const client = this._backend;
+    this._backend = null;
+    this._backendKey = null;
     client?.disconnect();
     clearInterval(this._progressTimer);
     this._progressTimer = undefined;
     clearTimeout(this._toastTimer);
+    clearTimeout(this._refreshTimer);
+    this._refreshTimer = undefined;
   }
 
   private async _refreshPlayers(): Promise<void> {
-    if (!this._client) return;
-    this._players = await this._client.getPlayers();
+    if (!this._backend) return;
+    this._players = await this._backend.getPlayers();
+    // echte Power-Zustände sind da → optimistische Overrides verwerfen
+    this._optimisticPower.clear();
+  }
+
+  /** Provider-Manifeste (Logos) einmalig laden — ändern sich praktisch nie. */
+  private async _refreshManifests(): Promise<void> {
+    if (!this._backend) return;
+    try {
+      const manifests = await this._backend.getProviderManifests();
+      const map = new Map<string, ProviderManifest>();
+      for (const m of manifests) map.set(m.domain, m);
+      this._manifests = map;
+    } catch {
+      // Logos sind optional; bei Fehler bleiben die mdi-Fallbacks.
+    }
   }
 
   private async _refreshQueues(): Promise<void> {
-    if (!this._client) return;
-    this._queues = await this._client.getQueues();
+    if (!this._backend) return;
+    this._queues = await this._backend.getQueues();
     const q = this._currentQueue;
     if (q) {
       this._elapsed = q.elapsed_time;
@@ -146,8 +311,29 @@ export class HaMassCard extends LitElement {
   }
 
   private async _refreshQueueItems(queue_id: string): Promise<void> {
-    if (!this._client) return;
-    this._queueItems = await this._client.getQueueItems(queue_id);
+    if (!this._backend) return;
+    this._queueItems = await this._backend.getQueueItems(queue_id);
+  }
+
+  /**
+   * Bündelt Refreshes über ein kurzes Zeitfenster. Ein Event-Sturm (z.B. beim
+   * Gruppieren/Auflösen) führt so zu höchstens einem Satz Round-Trips statt Dutzenden.
+   */
+  private _scheduleRefresh(what: { players?: boolean; queues?: boolean; items?: boolean }): void {
+    if (what.players) this._pendingRefresh.players = true;
+    if (what.queues) this._pendingRefresh.queues = true;
+    if (what.items) this._pendingRefresh.items = true;
+    if (this._refreshTimer) return;
+    this._refreshTimer = setTimeout(async () => {
+      this._refreshTimer = undefined;
+      const p = this._pendingRefresh;
+      this._pendingRefresh = { players: false, queues: false, items: false };
+      if (p.players) await this._refreshPlayers();
+      if (p.queues) await this._refreshQueues();
+      // Auswahl nachziehen, falls das gewählte Gerät weggefallen/dazugekommen ist.
+      if (p.players || p.queues) this._ensureSelection();
+      if (p.items && this._selectedPlayerId) this._refreshQueueItems(this._selectedPlayerId);
+    }, 250);
   }
 
   private _startProgressTimer(): void {
@@ -162,11 +348,88 @@ export class HaMassCard extends LitElement {
   }
 
   private get _currentQueue(): PlayerQueue | null {
-    return this._queues.find((q) => q.queue_id === this._selectedQueueId) ?? null;
+    return this._queues.find((q) => q.queue_id === this._selectedPlayerId) ?? null;
   }
 
   private get _currentPlayer(): Player | null {
-    return this._players.find((p) => p.player_id === this._selectedQueueId) ?? null;
+    return this._players.find((p) => p.player_id === this._selectedPlayerId) ?? null;
+  }
+
+  /**
+   * Hat der gewählte Player eine volle, editierbare Warteschlange? (MA immer; LMS nur bei
+   * squeezebox.) Steuert die Sichtbarkeit des Queue-Tabs (Degradations-UX). Default `true`,
+   * solange (noch) kein Player-Objekt vorliegt — verhindert Flackern beim Player-Flapping.
+   */
+  private get _queueAvailable(): boolean {
+    const p = this._currentPlayer;
+    return p ? this._supports(p, PlayerFeature.QUEUE) : true;
+  }
+
+  /** Tatsächlich angezeigter Tab — fällt auf "playing" zurück, wenn der Queue-Tab verborgen ist. */
+  private get _effectiveTab(): Tab {
+    return this._tab === "queue" && !this._queueAvailable ? "playing" : this._tab;
+  }
+
+  /**
+   * Auswählbare Geräte = Vereinigung aus Playern UND Queues. Wichtig, weil ein überlasteter
+   * MA-Server zeitweise `players/all=[]` liefert, die Queues (=steuerbare Geräte) aber bestehen
+   * bleiben. So verschwindet die Auswahl nicht, sobald Player „wegflappen".
+   */
+  private _selectable(): { id: string; name: string; player: Player | null; isGroup: boolean }[] {
+    const byId = new Map<
+      string,
+      { id: string; name: string; player: Player | null; isGroup: boolean }
+    >();
+    for (const q of this._queues) {
+      if (q.available === false) continue;
+      byId.set(q.queue_id, { id: q.queue_id, name: q.display_name, player: null, isGroup: false });
+    }
+    for (const p of this._players) {
+      if (p.available === false) continue;
+      const entry = byId.get(p.player_id);
+      const name = this._playerName(p);
+      const isGroup = p.type === "group";
+      if (entry) {
+        entry.player = p;
+        entry.name = name;
+        entry.isGroup = isGroup;
+      } else {
+        byId.set(p.player_id, { id: p.player_id, name, player: p, isGroup });
+      }
+    }
+    return [...byId.values()];
+  }
+
+  /**
+   * Stellt sicher, dass ein sinnvolles Gerät gewählt ist — robust gegen den Connect-Race
+   * (s. chooseSelection). Wird bei jedem Refresh aufgerufen, daher idempotent.
+   */
+  private _ensureSelection(): void {
+    const sel = this._selectable();
+    const playingQ = this._queues.find((q) => q.active && q.state !== "idle");
+    const prev = this._selectedPlayerId;
+    const prevQ = this._queues.find((q) => q.queue_id === prev);
+    const next = chooseSelection({
+      candidateIds: sel.map((e) => e.id),
+      preferred: this.config?.player_id,
+      playingId: playingQ?.queue_id ?? null,
+      prev,
+      prevPlaying: !!prevQ && prevQ.active && prevQ.state !== "idle",
+      userSelected: this._userSelected,
+    });
+    this._setSelectedPlayer(next);
+  }
+
+  /**
+   * Setzt den gewählten Player und hält Browse-Routing konsistent: erst die Quelle beim
+   * Backend aktualisieren, dann (bei MA↔LMS-Wechsel) den Browse-Tab zurücksetzen/neu laden —
+   * sonst lädt der Reset noch über die alte Quelle.
+   */
+  private _setSelectedPlayer(id: string | null): void {
+    const sourceChanged = id !== this._selectedPlayerId && this._sourceOf(id) !== this._sourceOf(this._selectedPlayerId);
+    this._selectedPlayerId = id;
+    this._backend?.setActivePlayer?.(id);
+    if (sourceChanged) this._resetBrowse();
   }
 
   // --- Actions ---
@@ -176,83 +439,226 @@ export class HaMassCard extends LitElement {
   }
 
   private _onPlayPause() {
-    if (this._client && this._selectedQueueId)
-      this._cmd(() => this._client!.playPause(this._selectedQueueId!));
+    if (this._backend && this._selectedPlayerId)
+      this._cmd(() => this._backend!.playPause(this._selectedPlayerId!));
   }
   private _onNext() {
-    if (this._client && this._selectedQueueId)
-      this._cmd(() => this._client!.next(this._selectedQueueId!));
+    if (this._backend && this._selectedPlayerId)
+      this._cmd(() => this._backend!.next(this._selectedPlayerId!));
   }
   private _onPrevious() {
-    if (this._client && this._selectedQueueId)
-      this._cmd(() => this._client!.previous(this._selectedQueueId!));
+    if (this._backend && this._selectedPlayerId)
+      this._cmd(() => this._backend!.previous(this._selectedPlayerId!));
   }
   private _onShuffle() {
     const q = this._currentQueue;
-    if (this._client && q)
-      this._client
-        .sendCommand("player_queues/shuffle", {
-          queue_id: q.queue_id,
-          shuffle_enabled: !q.shuffle_enabled,
-        })
-        .then(() => this._refreshQueues());
+    if (this._backend && q)
+      this._backend.setShuffle(q.queue_id, !q.shuffle_enabled).then(() => this._refreshQueues());
   }
   private _onRepeat() {
     const q = this._currentQueue;
-    if (!this._client || !q) return;
-    const next = { off: "one", one: "all", all: "off" }[q.repeat_mode] ?? "off";
-    this._client
-      .sendCommand("player_queues/repeat", { queue_id: q.queue_id, repeat_mode: next })
-      .then(() => this._refreshQueues());
+    if (!this._backend || !q) return;
+    const cycle: Record<RepeatMode, RepeatMode> = { off: "one", one: "all", all: "off" };
+    this._backend.setRepeat(q.queue_id, cycle[q.repeat_mode]).then(() => this._refreshQueues());
   }
 
   private _onVolumeChange(e: Event) {
     const vol = Number((e.target as HTMLInputElement).value);
     const player = this._currentPlayer;
-    if (this._client && player) this._client.setVolume(player.player_id, vol);
+    if (this._backend && player) this._backend.setVolume(player.player_id, vol);
   }
 
-  private async _onSelectPlayer(queueId: string) {
-    this._selectedQueueId = queueId;
+  private async _onSelectPlayer(playerId: string) {
+    this._userSelected = true; // manuelle Wahl → keine Auto-Korrektur mehr
     this._playerMenuOpen = false;
+    this._setSelectedPlayer(playerId); // aktualisiert Quelle + setzt Browse bei Quellenwechsel zurück
     await this._refreshQueues();
-    await this._refreshQueueItems(queueId);
+    await this._refreshQueueItems(playerId);
+  }
+
+  /** Quelle eines (namespaced) Player-IDs — zum Erkennen von MA↔LMS-Wechseln. */
+  private _sourceOf(id: string | null): "ma" | "lms" {
+    return id?.startsWith("lms-ha:") ? "lms" : "ma";
+  }
+
+  /** Browse-Tab vollständig zurücksetzen (Cache, Verlauf, Inhalte) und ggf. Wurzel neu laden. */
+  private _resetBrowse() {
+    this._browseCache.clear();
+    this._browseStack = [];
+    this._browseItems = [];
+    this._browseError = null;
+    this._browseLoading = false;
+    this._browseViewOverride = null;
+    this._browseGeneration++; // laufende Antworten verwerfen
+    if (this._tab === "browse") this._loadBrowse(undefined);
   }
 
   private _onQueueItemClick(index: number) {
-    if (this._client && this._selectedQueueId)
-      this._client
-        .sendCommand("player_queues/play_index", { queue_id: this._selectedQueueId, index })
-        .then(() => this._refreshQueues());
+    if (this._backend && this._selectedPlayerId)
+      this._backend.playIndex(this._selectedPlayerId, index).then(() => this._refreshQueues());
   }
 
   private _onProgressClick(e: MouseEvent, duration: number) {
-    if (!duration || !this._selectedQueueId || !this._client) return;
+    if (!duration || !this._selectedPlayerId || !this._backend) return;
     const bar = e.currentTarget as HTMLElement;
     const pos = Math.round((e.offsetX / bar.clientWidth) * duration);
-    this._client.seek(this._selectedQueueId, pos);
+    this._backend.seek(this._selectedPlayerId, pos);
+  }
+
+  // --- Player helpers (Identität, Features, Power) ---
+
+  private _playerName(p: Player): string {
+    return p.display_name || p.name || p.player_id;
+  }
+
+  private _supports(p: Player | null, feature: string): boolean {
+    return !!p && Array.isArray(p.supported_features) && p.supported_features.includes(feature);
+  }
+
+  /** Power-fähige Player: an = powered===true. Player ohne POWER-Feature gelten als „immer an". */
+  private _isPlayerOn(p: Player): boolean {
+    // Optimistischer Zustand nach Klick (bis das player_updated-Event den echten Wert liefert)
+    const opt = this._optimisticPower.get(p.player_id);
+    if (opt !== undefined) return opt;
+    if (!this._supports(p, PlayerFeature.POWER)) return true;
+    return p.powered === true;
+  }
+
+  private _isGrouped(p: Player | null): boolean {
+    return !!p && ((p.group_members?.length ?? 0) > 0 || !!p.synced_to);
+  }
+
+  private _onTogglePower(e: Event, p: Player) {
+    e.stopPropagation();
+    if (!this._backend) return;
+    const target = !this._isPlayerOn(p);
+    // Sofortiges Feedback: Button toggelt direkt; echter Wert kommt per player_updated.
+    this._optimisticPower.set(p.player_id, target);
+    this.requestUpdate();
+    this._backend
+      .setPower(p.player_id, target)
+      .then(() => this._scheduleRefresh({ players: true }))
+      .catch((err) => {
+        // Bei Fehler zurückrollen und sichtbar melden (statt stummem No-Op).
+        this._optimisticPower.delete(p.player_id);
+        this._showToast(`Schalten fehlgeschlagen: ${err}`);
+        this.requestUpdate();
+      });
+  }
+
+  // --- Gruppieren (set_members) ---
+
+  private _openGroupDialog() {
+    const p = this._currentPlayer;
+    if (!p) return;
+    this._groupSelection = new Set(p.group_members ?? []);
+    this._groupDialogOpen = true;
+    this._playerMenuOpen = false;
+  }
+
+  private _closeGroupDialog() {
+    this._groupDialogOpen = false;
+  }
+
+  private _onGroupToggle(playerId: string) {
+    const next = new Set(this._groupSelection);
+    if (next.has(playerId)) next.delete(playerId);
+    else next.add(playerId);
+    this._groupSelection = next;
+  }
+
+  private async _applyGroup() {
+    const target = this._currentPlayer;
+    if (!target || !this._backend) return;
+    const before = new Set(target.group_members ?? []);
+    const after = this._groupSelection;
+    const toAdd = [...after].filter((id) => !before.has(id));
+    const toRemove = [...before].filter((id) => !after.has(id));
+
+    this._groupDialogOpen = false;
+
+    if (toAdd.length === 0 && toRemove.length === 0) return;
+
+    // Komplett aufgelöst → ungroup; sonst Delta via set_members (ein Befehl).
+    if (after.size === 0) {
+      await this._backend.ungroup(target.player_id);
+    } else {
+      await this._backend.setMembers(target.player_id, toAdd, toRemove);
+    }
+    // Zustand kommt per player_updated (Event-Sturm) — gebündelt nachziehen, nicht sofort.
+    this._scheduleRefresh({ players: true, queues: true });
+  }
+
+  // --- Queue: Drag-Reorder & Entfernen ---
+
+  private _onQueueDragStart(e: DragEvent, idx: number) {
+    this._dragIndex = idx;
+    e.dataTransfer?.setData("text/plain", String(idx));
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  }
+
+  private _onQueueDragOver(e: DragEvent, idx: number) {
+    e.preventDefault();
+    if (this._dragOverIndex !== idx) this._dragOverIndex = idx;
+  }
+
+  private _onQueueDrop(e: DragEvent, targetIdx: number) {
+    e.preventDefault();
+    const src = this._dragIndex;
+    this._dragIndex = null;
+    this._dragOverIndex = null;
+    if (src === null || src === targetIdx || !this._backend || !this._selectedPlayerId) return;
+    const item = this._queueItems[src];
+    if (!item) return;
+    const posShift = targetIdx - src;
+    this._backend
+      .moveQueueItem(this._selectedPlayerId, item.queue_item_id, posShift)
+      .then(() => this._refreshQueueItems(this._selectedPlayerId!));
+  }
+
+  private _onQueueDragEnd() {
+    this._dragIndex = null;
+    this._dragOverIndex = null;
+  }
+
+  private _onRemoveQueueItem(e: Event, item: QueueItem) {
+    e.stopPropagation();
+    if (!this._backend || !this._selectedPlayerId) return;
+    this._backend
+      .deleteQueueItem(this._selectedPlayerId, item.queue_item_id)
+      .then(() => this._refreshQueueItems(this._selectedPlayerId!));
   }
 
   // --- Render ---
 
   protected render() {
-    if (!this.config?.url)
-      return html`<ha-card><div class="msg error">Keine URL konfiguriert.</div></ha-card>`;
+    if (!this.config?.url && !this.config?.ha_players?.length)
+      return html`<ha-card><div class="msg error">Keine Quelle konfiguriert.</div></ha-card>`;
     if (this._error)
-      return html`<ha-card><div class="msg error">Verbindungsfehler: ${this._error}</div></ha-card>`;
-    if (!this._connected)
-      return html`<ha-card><div class="msg">Verbinde mit Music Assistant…</div></ha-card>`;
+      return html`<ha-card
+        ><div class="msg error">Verbindungsfehler: ${this._error}</div></ha-card
+      >`;
+    // Initialer Verbindungsaufbau: Platzhalter. Bei späterem Abbruch (schon mal verbunden)
+    // bleibt der Inhalt stehen und wir zeigen nur ein Reconnect-Banner (B3).
+    if (!this._connected && !this._everConnected)
+      return html`<ha-card><div class="msg">Verbinde…</div></ha-card>`;
 
     return html`
-      <ha-card>
+      <ha-card class=${this._connected ? "" : "reconnecting"}>
+        ${!this._connected
+          ? html`<div class="reconnect-bar">
+              <ha-icon icon="mdi:lan-disconnect"></ha-icon> Verbindung verloren – neu verbinden…
+            </div>`
+          : nothing}
         ${this._renderHeader()}
         <div class="tab-content">
-          ${this._tab === "playing" ? this._renderPlaying() : nothing}
-          ${this._tab === "queue" ? this._renderQueue() : nothing}
-          ${this._tab === "browse" ? this._renderBrowse() : nothing}
+          ${this._effectiveTab === "playing" ? this._renderPlaying() : nothing}
+          ${this._effectiveTab === "queue" ? this._renderQueue() : nothing}
+          ${this._effectiveTab === "browse" ? this._renderBrowse() : nothing}
         </div>
         ${this._renderTabBar()}
         ${this._toast ? html`<div class="toast">${this._toast}</div>` : nothing}
+        ${this._groupDialogOpen ? this._renderGroupDialog() : nothing}
       </ha-card>
     `;
   }
@@ -262,28 +668,59 @@ export class HaMassCard extends LitElement {
   private _renderHeader() {
     const queue = this._currentQueue;
     const player = this._currentPlayer;
-    const name = queue?.display_name ?? "—";
+    const name = player ? this._playerName(player) : (queue?.display_name ?? "—");
     const vol = player?.volume_level ?? null;
-    const hasMultiple = this._queues.length > 1;
+    const hasMultiple = this._selectable().length > 1;
+    const off = !!player && !this._isPlayerOn(player);
+    const grouped = this._isGrouped(player);
 
     return html`
-      <div class="header" @click=${(e: Event) => { if (e.target === e.currentTarget) this._playerMenuOpen = false; }}>
+      <div
+        class="header"
+        @click=${(e: Event) => {
+          if (e.target === e.currentTarget) this._playerMenuOpen = false;
+        }}
+      >
         <div class="player-area">
           <button
             class="player-btn ${hasMultiple ? "clickable" : ""}"
             ?disabled=${!hasMultiple}
-            @click=${() => { if (hasMultiple) this._playerMenuOpen = !this._playerMenuOpen; }}
+            @click=${() => {
+              if (hasMultiple) this._playerMenuOpen = !this._playerMenuOpen;
+            }}
           >
-            <span class="player-name">${name}</span>
-            ${hasMultiple ? html`<ha-icon class="chevron-icon" icon="mdi:chevron-${this._playerMenuOpen ? "up" : "down"}"></ha-icon>` : nothing}
+            ${player ? this._renderVisual(this._playerVisual(player), "hdr-type") : nothing}
+            <span class="player-name ${off ? "dimmed" : ""}">${name}</span>
+            ${grouped
+              ? html`<ha-icon
+                  class="link-icon"
+                  icon="mdi:link-variant"
+                  title="Gruppiert — Gruppierung bearbeiten"
+                  @click=${(e: Event) => {
+                    e.stopPropagation();
+                    this._openGroupDialog();
+                  }}
+                ></ha-icon>`
+              : nothing}
+            ${hasMultiple
+              ? html`<ha-icon
+                  class="chevron-icon"
+                  icon="mdi:chevron-${this._playerMenuOpen ? "up" : "down"}"
+                ></ha-icon>`
+              : nothing}
           </button>
           ${this._playerMenuOpen ? this._renderPlayerMenu() : nothing}
         </div>
         ${vol !== null
-          ? html`
-            <div class="vol-area">
+          ? html` <div class="vol-area">
               <ha-icon class="vol-icon" icon="mdi:volume-high"></ha-icon>
-              <input type="range" min="0" max="100" .value=${String(vol)} @change=${this._onVolumeChange} />
+              <input
+                type="range"
+                min="0"
+                max="100"
+                .value=${String(vol)}
+                @change=${this._onVolumeChange}
+              />
             </div>`
           : nothing}
       </div>
@@ -291,16 +728,109 @@ export class HaMassCard extends LitElement {
   }
 
   private _renderPlayerMenu() {
+    const entries = this._selectable();
+    const standard = entries.filter((e) => !e.isGroup);
+    const groups = entries.filter((e) => e.isGroup);
+    const hasGroups = groups.length > 0;
+    const current = this._currentPlayer;
+    const canGroup = this._supports(current, PlayerFeature.SET_MEMBERS);
+
+    const row = (e: { id: string; name: string; player: Player | null }) => {
+      const isActive = e.id === this._selectedPlayerId;
+      const p = e.player;
+      const playing = p
+        ? p.playback_state === "playing"
+        : this._queues.find((q) => q.queue_id === e.id)?.state === "playing";
+      const hasPower = !!p && this._supports(p, PlayerFeature.POWER);
+      const on = p ? this._isPlayerOn(p) : true;
+      const visual: Visual = p ? this._playerVisual(p) : { kind: "mdi", icon: "mdi:speaker" };
+      return html`
+        <div
+          class="player-menu-item ${isActive ? "active" : ""}"
+          @click=${() => this._onSelectPlayer(e.id)}
+        >
+          ${this._renderVisual(visual, "pm-type")}
+          <span class="pm-badge">
+            ${playing ? html`<ha-icon icon="mdi:play"></ha-icon>` : nothing}
+          </span>
+          <span class="pm-name ${hasPower && !on ? "dimmed" : ""}">${e.name}</span>
+          ${hasPower && p
+            ? html`<button
+                class="pm-power ${on ? "on" : "off"}"
+                title=${on ? `${e.name} ausschalten` : `${e.name} einschalten`}
+                @click=${(ev: Event) => this._onTogglePower(ev, p)}
+              >
+                <ha-icon icon="mdi:power"></ha-icon>
+              </button>`
+            : nothing}
+        </div>
+      `;
+    };
+
     return html`
       <div class="player-menu">
-        ${this._queues.map(
-          (q) => html`
-            <div
-              class="player-menu-item ${q.queue_id === this._selectedQueueId ? "active" : ""}"
-              @click=${() => this._onSelectPlayer(q.queue_id)}
-            >${q.display_name}</div>
-          `
-        )}
+        ${hasGroups && standard.length
+          ? html`<div class="pm-subheader">Standard-Player</div>`
+          : nothing}
+        ${standard.map(row)} ${hasGroups ? html`<div class="pm-subheader">Gruppen</div>` : nothing}
+        ${groups.map(row)}
+        ${canGroup
+          ? html` <div class="pm-divider"></div>
+              <div class="player-menu-item pm-action" @click=${() => this._openGroupDialog()}>
+                <ha-icon class="pm-action-icon" icon="mdi:link-variant"></ha-icon>
+                <span class="pm-name">Gruppieren …</span>
+              </div>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  // --- Gruppieren-Dialog ---
+
+  private _renderGroupDialog() {
+    const target = this._currentPlayer;
+    if (!target) return nothing;
+    const candidateIds = target.can_group_with ?? [];
+    const candidates = candidateIds
+      .map((id) => this._players.find((p) => p.player_id === id))
+      .filter((p): p is Player => !!p);
+    const count = this._groupSelection.size;
+
+    return html`
+      <div class="dialog-backdrop" @click=${() => this._closeGroupDialog()}>
+        <div
+          class="dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Player gruppieren"
+          @click=${(e: Event) => e.stopPropagation()}
+        >
+          <div class="dialog-title">Player gruppieren mit „${this._playerName(target)}"</div>
+          <div class="dialog-body">
+            ${candidates.length === 0
+              ? html`<div class="msg">Keine gruppierbaren Player verfügbar.</div>`
+              : candidates.map((p) => {
+                  const checked = this._groupSelection.has(p.player_id);
+                  return html`
+                    <div class="grp-item" @click=${() => this._onGroupToggle(p.player_id)}>
+                      <ha-icon
+                        class="grp-check ${checked ? "checked" : ""}"
+                        icon=${checked ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline"}
+                      ></ha-icon>
+                      <span class="grp-name">${this._playerName(p)}</span>
+                    </div>
+                  `;
+                })}
+          </div>
+          <div class="dialog-actions">
+            <span class="grp-count">${count} ${count === 1 ? "Player" : "Player"}</span>
+            <span class="spacer"></span>
+            <button class="dialog-btn" @click=${() => this._closeGroupDialog()}>Abbrechen</button>
+            <button class="dialog-btn primary" @click=${() => this._applyGroup()}>
+              Gruppieren
+            </button>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -313,7 +843,7 @@ export class HaMassCard extends LitElement {
     const playing = queue?.state === "playing";
     const duration = item?.duration ?? 0;
     const progress = duration > 0 ? Math.min((this._elapsed / duration) * 100, 100) : 0;
-    const imageUrl = item?.image ? this._resolveImageUrl(item.image.path) : null;
+    const imageUrl = this._imageUrl(item?.image ?? item?.media_item?.image, 512);
     const shuffle = queue?.shuffle_enabled ?? false;
     const repeat = queue?.repeat_mode ?? "off";
 
@@ -328,7 +858,10 @@ export class HaMassCard extends LitElement {
 
         <!-- Track info -->
         <div class="track-info">
-          <div class="track-title">${item?.name ?? "—"}</div>
+          <div class="track-title">${item?.media_item?.name ?? item?.name ?? "—"}</div>
+          ${this._artistLine(item)
+            ? html`<div class="track-artist">${this._artistLine(item)}</div>`
+            : nothing}
         </div>
 
         <!-- Progress -->
@@ -343,7 +876,11 @@ export class HaMassCard extends LitElement {
         <!-- Transport -->
         <div class="transport">
           <!-- Shuffle -->
-          <button class="icon-btn side-btn ${shuffle ? "active" : "dimmed"}" @click=${this._onShuffle} title="Shuffle">
+          <button
+            class="icon-btn side-btn ${shuffle ? "active" : "dimmed"}"
+            @click=${this._onShuffle}
+            title="Shuffle"
+          >
             <ha-icon icon="mdi:shuffle"></ha-icon>
           </button>
 
@@ -351,7 +888,11 @@ export class HaMassCard extends LitElement {
           <button class="icon-btn skip-btn" @click=${this._onPrevious} title="Zurück">
             <ha-icon icon="mdi:skip-previous"></ha-icon>
           </button>
-          <button class="icon-btn play-btn" @click=${this._onPlayPause} title=${playing ? "Pause" : "Play"}>
+          <button
+            class="icon-btn play-btn"
+            @click=${this._onPlayPause}
+            title=${playing ? "Pause" : "Play"}
+          >
             <ha-icon icon=${playing ? "mdi:pause-circle" : "mdi:play-circle"}></ha-icon>
           </button>
           <button class="icon-btn skip-btn" @click=${this._onNext} title="Weiter">
@@ -359,7 +900,11 @@ export class HaMassCard extends LitElement {
           </button>
 
           <!-- Repeat -->
-          <button class="icon-btn side-btn ${repeat !== "off" ? "active" : "dimmed"}" @click=${this._onRepeat} title="Wiederholen">
+          <button
+            class="icon-btn side-btn ${repeat !== "off" ? "active" : "dimmed"}"
+            @click=${this._onRepeat}
+            title="Wiederholen"
+          >
             <ha-icon icon=${repeat === "one" ? "mdi:repeat-once" : "mdi:repeat"}></ha-icon>
           </button>
         </div>
@@ -372,24 +917,41 @@ export class HaMassCard extends LitElement {
   private _renderQueue() {
     const queue = this._currentQueue;
     const currentIdx = queue?.current_index ?? null;
-    if (!this._queueItems.length)
-      return html`<div class="msg">Warteschlange ist leer.</div>`;
+    if (!this._queueItems.length) return html`<div class="msg">Warteschlange ist leer.</div>`;
 
     return html`
       <div class="queue-view">
         ${this._queueItems.map((item, idx) => {
           const isCurrent = currentIdx !== null && idx === currentIdx;
           const isPast = currentIdx !== null && idx < currentIdx;
+          const isUpcoming = currentIdx !== null && idx > currentIdx;
+          const isDragOver = this._dragOverIndex === idx && this._dragIndex !== null;
           return html`
             <div
-              class="q-item ${isCurrent ? "current" : ""} ${isPast ? "past" : ""}"
+              class="q-item ${isCurrent ? "current" : ""} ${isPast ? "past" : ""} ${isDragOver
+                ? "drag-over"
+                : ""}"
+              draggable=${isUpcoming ? "true" : "false"}
               @click=${() => this._onQueueItemClick(idx)}
+              @dragstart=${(e: DragEvent) => this._onQueueDragStart(e, idx)}
+              @dragover=${(e: DragEvent) => this._onQueueDragOver(e, idx)}
+              @drop=${(e: DragEvent) => this._onQueueDrop(e, idx)}
+              @dragend=${() => this._onQueueDragEnd()}
             >
               ${isCurrent
                 ? html`<ha-icon class="q-play-icn" icon="mdi:play"></ha-icon>`
                 : html`<span class="q-num">${idx + 1}</span>`}
               <span class="q-name">${item.name}</span>
               <span class="q-dur">${item.duration ? this._formatTime(item.duration) : ""}</span>
+              ${isUpcoming
+                ? html`<button
+                    class="q-remove"
+                    title="Aus Warteschlange entfernen"
+                    @click=${(e: Event) => this._onRemoveQueueItem(e, item)}
+                  >
+                    <ha-icon icon="mdi:close"></ha-icon>
+                  </button>`
+                : nothing}
             </div>
           `;
         })}
@@ -411,7 +973,7 @@ export class HaMassCard extends LitElement {
       return;
     }
 
-    if (!this._client) return;
+    if (!this._backend) return;
 
     // Generation-Counter: veraltete Antworten werden verworfen
     const gen = ++this._browseGeneration;
@@ -419,8 +981,10 @@ export class HaMassCard extends LitElement {
     this._browseError = null;
 
     try {
-      const items = await this._client.browse(path);
+      const raw = await this._backend.browse(path);
       if (this._browseGeneration !== gen) return;
+      // C3: MAs ".."-Parent-Eintrag rausfiltern — wir haben einen eigenen Zurück-Button.
+      const items = raw.filter((i) => i.name !== ".." && i.name?.trim() !== "..");
       this._browseCache.set(key, items);
       this._browseItems = items;
     } catch (e) {
@@ -433,7 +997,12 @@ export class HaMassCard extends LitElement {
 
   // Navigierbare Typen: Klick geht in den Inhalt rein
   private static readonly _NAV_TYPES = new Set([
-    "folder", "album", "artist", "playlist", "podcast", "audiobook",
+    "folder",
+    "album",
+    "artist",
+    "playlist",
+    "podcast",
+    "audiobook",
   ]);
 
   private async _onBrowseItem(item: BrowseItem) {
@@ -441,14 +1010,21 @@ export class HaMassCard extends LitElement {
     const name = item.name || (raw["sort_name"] as string) || item.item_id || "—";
 
     if (item.media_type === "folder") {
-      this._browseStack = [...this._browseStack, { path: item.path, name }];
+      this._browseStack = [
+        ...this._browseStack,
+        { path: item.path, name, image: this._itemImage(item) ?? undefined },
+      ];
       await this._loadBrowse(item.path);
       return;
     }
 
-    // Album / Artist / Playlist / Podcast → in den Inhalt navigieren
+    // Album / Artist / Playlist / Podcast → in den Inhalt navigieren.
+    // Cover merken → Tracks im Inneren erben es (sie haben oft kein eigenes image).
     if (HaMassCard._NAV_TYPES.has(item.media_type) && item.uri) {
-      this._browseStack = [...this._browseStack, { path: item.uri, name }];
+      this._browseStack = [
+        ...this._browseStack,
+        { path: item.uri, name, image: this._itemImage(item) ?? undefined },
+      ];
       await this._loadBrowse(item.uri);
       return;
     }
@@ -458,10 +1034,13 @@ export class HaMassCard extends LitElement {
   }
 
   private _quickPlay(item: BrowseItem, option: "play" | "next" | "add") {
-    if (!item.uri || !this._selectedQueueId || !this._client) return;
-    this._client
-      .playMedia(this._selectedQueueId, item.uri, option)
-      .then(() => this._refreshQueues());
+    if (!item.uri || !this._selectedPlayerId || !this._backend) return;
+    // "Jetzt spielen" soll die Queue ersetzen (REPLACE), nicht nur einfügen (PLAY).
+    const maOption = option === "play" ? "replace" : option;
+    this._backend
+      .playMedia(this._selectedPlayerId, item.uri, maOption)
+      .then(() => this._refreshQueues())
+      .catch((err) => this._showToast(String(err instanceof Error ? err.message : err)));
 
     if (option === "play") {
       this._tab = "playing";
@@ -475,7 +1054,9 @@ export class HaMassCard extends LitElement {
   private _showToast(msg: string) {
     this._toast = msg;
     clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => { this._toast = null; }, 2500);
+    this._toastTimer = setTimeout(() => {
+      this._toast = null;
+    }, 2500);
   }
 
   private async _onBrowseBack() {
@@ -490,47 +1071,123 @@ export class HaMassCard extends LitElement {
     const inRoot = this._browseStack.length === 0;
     const currentName = this._browseStack[this._browseStack.length - 1]?.name ?? "Browse";
 
+    const layout = this._browseLayout;
+
     return html`
       <div class="browse-view">
-        <!-- Breadcrumb / Back -->
+        <!-- Breadcrumb / Back / Layout-Toggle -->
         <div class="browse-header">
           ${!inRoot
-            ? html`
-              <button class="icon-btn back-btn" @click=${this._onBrowseBack}>
+            ? html` <button class="icon-btn back-btn" @click=${this._onBrowseBack}>
                 <ha-icon icon="mdi:arrow-left"></ha-icon>
               </button>`
             : nothing}
           <span class="browse-title">${currentName}</span>
+          <span class="browse-spacer"></span>
+          <button
+            class="icon-btn layout-btn"
+            title=${layout === "grid" ? "Als Liste anzeigen" : "Als Raster anzeigen"}
+            @click=${() => this._toggleBrowseLayout(layout)}
+          >
+            <ha-icon icon=${layout === "grid" ? "mdi:view-list" : "mdi:view-grid"}></ha-icon>
+          </button>
         </div>
 
         <!-- Body: Loading / Error / Items -->
         ${this._browseLoading
           ? html`<div class="msg">Lade…</div>`
           : this._browseError
-          ? html`<div class="msg error">Fehler: ${this._browseError}</div>`
-          : html`
-            <div class="browse-list">
-              ${this._browseItems.length === 0
-                ? html`<div class="msg">Keine Einträge.</div>`
-                : this._browseItems.map((item) => this._renderBrowseItem(item))}
-            </div>
-          `}
+            ? html`<div class="msg error">Fehler: ${this._browseError}</div>`
+            : this._browseItems.length === 0
+              ? html`<div class="msg">Keine Einträge.</div>`
+              : layout === "grid"
+                ? this._renderBrowseGrid(inRoot)
+                : html`<div class="browse-list">
+                    ${this._browseItems.map((item) => this._renderBrowseItem(item, inRoot))}
+                  </div>`}
       </div>
     `;
   }
 
-  private _renderBrowseItem(item: BrowseItem) {
-    const icon = this._mediaTypeIcon(item.media_type);
-    const imageUrl = item.image ? this._resolveImageUrl(item.image.path) : null;
+  private _toggleBrowseLayout(current: BrowseLayout) {
+    this._browseViewOverride = current === "grid" ? "list" : "grid";
+  }
+
+  private _renderBrowseGrid(inRoot: boolean) {
+    return html`
+      <div class="browse-grid">
+        ${this._browseItems.map((item) => {
+          const visual = this._browseVisual(item, inRoot);
+          const raw = item as unknown as Record<string, unknown>;
+          const name =
+            item.name ||
+            (raw["sort_name"] as string) ||
+            (raw["title"] as string) ||
+            item.item_id ||
+            "—";
+          const artists = raw["artists"] as Array<{ name: string }> | undefined;
+          const subtitle = artists?.length ? artists.map((a) => a.name).join(", ") : null;
+          const stop = (e: Event) => e.stopPropagation();
+          return html`
+            <div class="grid-tile" @click=${() => this._onBrowseItem(item)}>
+              <div class="grid-art">
+                ${this._renderVisual(visual, "grid-art-vis")}
+                ${item.uri
+                  ? html` <div class="grid-actions">
+                      <button
+                        class="bact"
+                        title="Jetzt spielen"
+                        @click=${(e: Event) => {
+                          stop(e);
+                          this._quickPlay(item, "play");
+                        }}
+                      >
+                        <ha-icon icon="mdi:play"></ha-icon>
+                      </button>
+                      <button
+                        class="bact"
+                        title="Als Nächstes"
+                        @click=${(e: Event) => {
+                          stop(e);
+                          this._quickPlay(item, "next");
+                        }}
+                      >
+                        <ha-icon icon="mdi:playlist-play"></ha-icon>
+                      </button>
+                      <button
+                        class="bact"
+                        title="Zur Warteschlange"
+                        @click=${(e: Event) => {
+                          stop(e);
+                          this._quickPlay(item, "add");
+                        }}
+                      >
+                        <ha-icon icon="mdi:playlist-plus"></ha-icon>
+                      </button>
+                    </div>`
+                  : nothing}
+              </div>
+              <div class="grid-name">${name}</div>
+              ${subtitle ? html`<div class="grid-sub">${subtitle}</div>` : nothing}
+            </div>
+          `;
+        })}
+      </div>
+    `;
+  }
+
+  private _renderBrowseItem(item: BrowseItem, inRoot = false) {
+    const visual = this._browseVisual(item, inRoot);
     const isFolder = item.media_type === "folder";
     const isNav = HaMassCard._NAV_TYPES.has(item.media_type);
 
     const raw = item as unknown as Record<string, unknown>;
-    const name = item.name
-      || (raw["sort_name"] as string | undefined)
-      || (raw["title"] as string | undefined)
-      || item.item_id
-      || "—";
+    const name =
+      item.name ||
+      (raw["sort_name"] as string | undefined) ||
+      (raw["title"] as string | undefined) ||
+      item.item_id ||
+      "—";
 
     const artists = raw["artists"] as Array<{ name: string }> | undefined;
     const subtitle = artists?.length ? artists.map((a) => a.name).join(", ") : null;
@@ -539,39 +1196,139 @@ export class HaMassCard extends LitElement {
 
     return html`
       <div class="browse-item" @click=${() => this._onBrowseItem(item)}>
-        <div class="browse-item-art">
-          ${imageUrl
-            ? html`<img src=${imageUrl} alt="" />`
-            : html`<ha-icon icon=${icon}></ha-icon>`}
-        </div>
+        <div class="browse-item-art">${this._renderVisual(visual, "browse-art-vis")}</div>
         <div class="browse-item-info">
           <span class="browse-item-name">${name}</span>
           ${subtitle ? html`<span class="browse-item-sub">${subtitle}</span>` : nothing}
         </div>
 
         <!-- Hover-Aktionen (wie LMS-Material): play / next / add -->
-        ${item.uri ? html`
-          <div class="browse-item-actions">
-            <button class="bact" title="Jetzt spielen"
-              @click=${(e: Event) => { stop(e); this._quickPlay(item, "play"); }}>
-              <ha-icon icon="mdi:play"></ha-icon>
-            </button>
-            <button class="bact" title="Als Nächstes"
-              @click=${(e: Event) => { stop(e); this._quickPlay(item, "next"); }}>
-              <ha-icon icon="mdi:playlist-play"></ha-icon>
-            </button>
-            <button class="bact" title="Zur Warteschlange"
-              @click=${(e: Event) => { stop(e); this._quickPlay(item, "add"); }}>
-              <ha-icon icon="mdi:playlist-plus"></ha-icon>
-            </button>
-          </div>
-        ` : nothing}
-
+        ${item.uri
+          ? html`
+              <div class="browse-item-actions">
+                <button
+                  class="bact"
+                  title="Jetzt spielen"
+                  @click=${(e: Event) => {
+                    stop(e);
+                    this._quickPlay(item, "play");
+                  }}
+                >
+                  <ha-icon icon="mdi:play"></ha-icon>
+                </button>
+                <button
+                  class="bact"
+                  title="Als Nächstes"
+                  @click=${(e: Event) => {
+                    stop(e);
+                    this._quickPlay(item, "next");
+                  }}
+                >
+                  <ha-icon icon="mdi:playlist-play"></ha-icon>
+                </button>
+                <button
+                  class="bact"
+                  title="Zur Warteschlange"
+                  @click=${(e: Event) => {
+                    stop(e);
+                    this._quickPlay(item, "add");
+                  }}
+                >
+                  <ha-icon icon="mdi:playlist-plus"></ha-icon>
+                </button>
+              </div>
+            `
+          : nothing}
         ${isFolder || (isNav && !item.uri)
           ? html`<ha-icon class="browse-chevron" icon="mdi:chevron-right"></ha-icon>`
           : nothing}
       </div>
     `;
+  }
+
+  // --- Icon-/Bild-Auflösung (Provider-Logos, Player-Typ) ---
+
+  private _normalizeMdi(name?: string | null): string | null {
+    return normalizeMdi(name);
+  }
+
+  /** Provider-Domain → Logo-Visual, falls Manifest vorhanden. */
+  private _domainVisual(domain?: string | null): Visual | null {
+    if (!domain) return null;
+    const m = this._manifests.get(domain);
+    if (m?.icon_svg_monochrome) return { kind: "svg", svg: m.icon_svg_monochrome };
+    const mdi = this._normalizeMdi(m?.icon);
+    if (mdi) return { kind: "mdi", icon: mdi };
+    return null;
+  }
+
+  /** Führendes Player-Typ-Icon (#1): Squeezebox-/Provider-Logo vs. Geräte-Icon. */
+  private _playerVisual(p: Player): Visual {
+    // 1. universal_player verdeckt das reale Gerät → über das (aktive) Ausgabe-Protokoll
+    //    den echten Provider auflösen (C2). `protocol_domain` = z.B. "squeezelite"/"airplay".
+    if (p.provider === "universal_player") {
+      // "sendspin" ist MAs interner Transport, kein Gerätetyp → überspringen,
+      // echtes Protokoll (squeezelite/airplay/cast/…) bevorzugen.
+      const real = (d?: string | null) => !!d && d !== "sendspin";
+      const protos = p.output_protocols ?? [];
+      const activeDomain = protos.find(
+        (o) => o.output_protocol_id === p.active_output_protocol,
+      )?.protocol_domain;
+      const domain = real(activeDomain)
+        ? activeDomain
+        : protos.map((o) => o.protocol_domain).find(real);
+      const v = this._domainVisual(domain);
+      if (v) return v;
+    } else {
+      // 2. Direkter Provider (squeezelite, sonos, cast, …) → dessen Logo
+      const v = this._domainVisual(p.provider);
+      if (v) return v;
+    }
+    // 2b. Fallback, falls output_protocols leer: AirPlay am Namen erkennen
+    if (/airplay/i.test(this._playerName(p))) {
+      return this._domainVisual("airplay") ?? { kind: "mdi", icon: "mdi:apple-airplay" };
+    }
+    // 3. player.icon (mdi, normalisiert), dann generisch
+    const playerMdi = this._normalizeMdi(p.icon);
+    if (playerMdi) return { kind: "mdi", icon: playerMdi };
+    return { kind: "mdi", icon: "mdi:speaker" };
+  }
+
+  private _itemImage(item: BrowseItem): MediaItemImage | null {
+    return pickItemImage(item);
+  }
+
+  /** Bild eines Browse-Items für Liste & Grid. isRoot → Provider-Logo erlaubt. */
+  private _browseVisual(item: BrowseItem, isRoot: boolean): Visual {
+    if (isRoot && item.media_type === "folder" && item.provider) {
+      const v = this._domainVisual(item.provider);
+      if (v) return v;
+    }
+    const ownUrl = this._imageUrl(this._itemImage(item));
+    if (ownUrl) return { kind: "img", url: ownUrl };
+    // Tracks/Radio ohne eigenes Cover erben das Cover des Albums/der Liste, in der sie liegen.
+    const parentUrl =
+      item.media_type !== "folder"
+        ? this._imageUrl(this._browseStack[this._browseStack.length - 1]?.image)
+        : null;
+    if (parentUrl) return { kind: "img", url: parentUrl };
+    return { kind: "mdi", icon: this._mediaTypeIcon(item.media_type) };
+  }
+
+  private _renderVisual(v: Visual, cls: string) {
+    // E6: unsafeSVG rendert das Provider-Logo-SVG inline. Quelle ist ausschließlich der
+    // eigene, vertrauenswürdige MA-Server (providers/manifests) — bewusste Entscheidung.
+    if (v.kind === "svg") return html`<span class="${cls} vis-svg">${unsafeSVG(v.svg)}</span>`;
+    if (v.kind === "img") return html`<img class="${cls}" src=${v.url} alt="" />`;
+    return html`<ha-icon class="${cls}" icon=${v.icon}></ha-icon>`;
+  }
+
+  private _smartLayout(): BrowseLayout {
+    return smartBrowseLayout(this._browseItems);
+  }
+
+  private get _browseLayout(): BrowseLayout {
+    return this._browseViewOverride ?? this._smartLayout();
   }
 
   private _mediaTypeIcon(mediaType: string): string {
@@ -595,14 +1352,17 @@ export class HaMassCard extends LitElement {
 
   private _renderTabBar() {
     const tabs: { id: Tab; label: string; icon: string }[] = [
-      { id: "browse",  label: "Browse",  icon: "mdi:music-box-multiple" },
+      { id: "browse", label: "Browse", icon: "mdi:music-box-multiple" },
       { id: "playing", label: "Playing", icon: "mdi:music-note" },
-      { id: "queue",   label: "Queue",   icon: "mdi:playlist-music" },
+      // Queue-Tab nur, wenn der gewählte Player eine volle Warteschlange hat (Degradations-UX).
+      ...(this._queueAvailable
+        ? [{ id: "queue" as Tab, label: "Queue", icon: "mdi:playlist-music" }]
+        : []),
     ];
     return html`
       <div class="tab-bar">
         ${tabs.map((t) => {
-          const isActive = this._tab === t.id;
+          const isActive = this._effectiveTab === t.id;
           return html`
             <button
               class="tab-btn ${isActive ? "active-nav" : "inactive-nav"}"
@@ -627,10 +1387,22 @@ export class HaMassCard extends LitElement {
 
   // --- Helpers ---
 
-  private _resolveImageUrl(path: string): string {
-    if (path.startsWith("http")) return path;
-    const base = this.config?.url?.replace(/^ws/, "http").replace("/ws", "");
-    return `${base}/imageproxy?path=${encodeURIComponent(path)}&provider=url&media_type=0`;
+  private get _httpBase(): string {
+    return httpBaseFromWsUrl(this.config?.url);
+  }
+
+  private _imageUrl(img?: MediaItemImage | null, size = 256): string | null {
+    return buildImageUrl(img, this._httpBase, size);
+  }
+
+  private _artistLine(item: QueueItem | null | undefined): string {
+    const artists = item?.media_item?.artists;
+    if (artists?.length)
+      return artists
+        .map((a) => a.name)
+        .filter(Boolean)
+        .join(", ");
+    return "";
   }
 
   private _formatTime(sec: number): string {
@@ -644,385 +1416,39 @@ export class HaMassCard extends LitElement {
 
   // --- Styles ---
 
-  static styles = css`
-    :host {
-      display: block;
-      --accent: var(--primary-color, #03a9f4);
-      --text: var(--primary-text-color, #212121);
-      --text-sec: var(--secondary-text-color, #727272);
-      --bg: var(--card-background-color, #fff);
-      --divider: var(--divider-color, rgba(0,0,0,.12));
-      --hover: var(--secondary-background-color, rgba(0,0,0,.04));
-    }
-
-    ha-card {
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      height: 500px;
-      position: relative;
-    }
-
-    .msg {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      color: var(--text-sec);
-      font-size: 14px;
-    }
-    .msg.error { color: var(--error-color, #f44336); }
-
-    /* ── Header ── */
-    .header {
-      display: flex;
-      align-items: center;
-      padding: 0 12px 0 6px;
-      gap: 8px;
-      border-bottom: 1px solid var(--divider);
-      min-height: 42px;
-      position: relative;
-    }
-
-    .player-area { flex: 1; min-width: 0; position: relative; }
-
-    .player-btn {
-      background: none;
-      border: none;
-      padding: 6px 8px;
-      border-radius: 6px;
-      cursor: default;
-      display: flex;
-      align-items: center;
-      gap: 2px;
-      max-width: 100%;
-    }
-    .player-btn.clickable { cursor: pointer; }
-    .player-btn.clickable:hover { background: var(--hover); }
-
-    .player-name {
-      font-size: 13px;
-      color: var(--text-sec);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .chevron-icon { --mdc-icon-size: 16px; color: var(--text-sec); }
-
-    .player-menu {
-      position: absolute;
-      top: calc(100% + 2px);
-      left: 0;
-      background: var(--bg);
-      border: 1px solid var(--divider);
-      border-radius: 8px;
-      box-shadow: 0 4px 16px rgba(0,0,0,.18);
-      z-index: 100;
-      min-width: 180px;
-      overflow: hidden;
-    }
-    .player-menu-item {
-      padding: 10px 16px;
-      font-size: 13px;
-      cursor: pointer;
-      color: var(--text);
-    }
-    .player-menu-item:hover { background: var(--hover); }
-    .player-menu-item.active { color: var(--accent); font-weight: 600; }
-
-    .vol-area { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-    .vol-icon { --mdc-icon-size: 18px; color: var(--text-sec); }
-    .vol-area input[type="range"] {
-      width: 80px;
-      accent-color: var(--accent);
-      cursor: pointer;
-    }
-
-    /* ── Tab content ── */
-    .tab-content { flex: 1; overflow: hidden; }
-
-    /* ── Playing view ── */
-    .playing-view {
-      height: 100%;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 12px 16px;
-      gap: 10px;
-      box-sizing: border-box;
-    }
-
-    .cover-wrap { flex-shrink: 0; }
-    .cover {
-      width: 190px;
-      height: 190px;
-      border-radius: 8px;
-      object-fit: cover;
-      box-shadow: 0 6px 24px rgba(0,0,0,.3);
-      display: block;
-    }
-    .cover-placeholder {
-      width: 190px;
-      height: 190px;
-      border-radius: 8px;
-      background: var(--hover);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .cover-placeholder ha-icon { --mdc-icon-size: 80px; color: var(--text-sec); }
-
-    .track-info { width: 100%; max-width: 300px; text-align: center; }
-    .track-title {
-      font-size: 15px;
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      color: var(--text);
-    }
-
-    .progress-wrap {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      width: 100%;
-      max-width: 300px;
-    }
-    .time { font-size: 11px; color: var(--text-sec); flex-shrink: 0; min-width: 30px; }
-    .time-r { text-align: right; }
-    .progress-bar {
-      flex: 1;
-      height: 4px;
-      border-radius: 2px;
-      background: var(--divider);
-      cursor: pointer;
-      overflow: visible;
-      position: relative;
-    }
-    .progress-bar:hover { height: 6px; margin-block: -1px; }
-    .progress-fill {
-      height: 100%;
-      background: var(--accent);
-      border-radius: 2px;
-      transition: width .5s linear;
-    }
-
-    /* Transport — flat icon buttons like LMS Material np-std-button */
-    .transport {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .icon-btn {
-      background: none;
-      border: none;
-      cursor: pointer;
-      padding: 6px;
-      border-radius: 50%;
-      color: var(--text);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: background .15s;
-    }
-    .icon-btn:hover { background: var(--hover); }
-
-    .skip-btn ha-icon { --mdc-icon-size: 36px; }
-    .play-btn ha-icon { --mdc-icon-size: 52px; }
-    .side-btn ha-icon { --mdc-icon-size: 22px; }
-
-    .side-btn { margin: 0 4px; }
-    .side-btn.active { color: var(--accent); }
-    .side-btn.dimmed { opacity: .4; }
-
-    /* ── Queue view ── */
-    .queue-view {
-      height: 100%;
-      overflow-y: auto;
-      padding: 2px 0;
-    }
-    .q-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 14px;
-      cursor: pointer;
-      font-size: 13px;
-      color: var(--text);
-    }
-    .q-item:hover { background: var(--hover); }
-    .q-item.current { background: color-mix(in srgb, var(--accent) 10%, transparent); font-weight: 600; }
-    .q-item.past { opacity: .38; }
-    .q-num { width: 24px; text-align: right; font-size: 11px; color: var(--text-sec); flex-shrink: 0; }
-    .q-play-icn { --mdc-icon-size: 14px; color: var(--accent); flex-shrink: 0; width: 24px; }
-    .q-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .q-dur { font-size: 11px; color: var(--text-sec); flex-shrink: 0; }
-
-    /* ── Browse ── */
-    .browse-view {
-      height: 100%;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .browse-header {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      padding: 4px 8px;
-      border-bottom: 1px solid var(--divider);
-      min-height: 40px;
-      flex-shrink: 0;
-    }
-    .back-btn ha-icon { --mdc-icon-size: 20px; }
-    .browse-title {
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text-sec);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .browse-list {
-      flex: 1;
-      overflow-y: auto;
-    }
-    .browse-item {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 7px 14px;
-      cursor: pointer;
-      font-size: 13px;
-      color: var(--text);
-    }
-    .browse-item:hover { background: var(--hover); }
-    .browse-item-art {
-      width: 40px;
-      height: 40px;
-      border-radius: 4px;
-      background: var(--hover);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      overflow: hidden;
-    }
-    .browse-item-art img { width: 100%; height: 100%; object-fit: cover; }
-    .browse-item-art ha-icon { --mdc-icon-size: 22px; color: var(--text-sec); }
-    .browse-item-info {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-    }
-    .browse-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .browse-item-sub {
-      font-size: 11px;
-      color: var(--text-sec);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .browse-chevron { --mdc-icon-size: 18px; color: var(--text-sec); flex-shrink: 0; }
-
-    /* ── Hover-Aktions-Buttons (LMS-Material-Style) ── */
-    .browse-item-actions {
-      display: flex;
-      align-items: center;
-      gap: 0;
-      flex-shrink: 0;
-      opacity: 0;
-      transition: opacity .12s;
-    }
-    .browse-item:hover .browse-item-actions { opacity: 1; }
-    .bact {
-      background: none;
-      border: none;
-      cursor: pointer;
-      padding: 5px;
-      border-radius: 50%;
-      color: var(--text-sec);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .bact:hover { color: var(--text); background: rgba(0,0,0,.06); }
-    .bact ha-icon { --mdc-icon-size: 20px; }
-
-    /* ── Toast ── */
-    .toast {
-      position: absolute;
-      bottom: 60px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: rgba(0,0,0,.82);
-      color: #fff;
-      font-size: 13px;
-      padding: 8px 18px;
-      border-radius: 20px;
-      white-space: nowrap;
-      z-index: 60;
-      pointer-events: none;
-      animation: toast-in .15s ease;
-    }
-    @keyframes toast-in {
-      from { opacity: 0; transform: translateX(-50%) translateY(6px); }
-      to   { opacity: 1; transform: translateX(-50%) translateY(0); }
-    }
-
-    /* ── Tab bar — LMS Material style ── */
-    .tab-bar {
-      display: flex;
-      border-top: 1px solid var(--divider);
-      background: var(--bg);
-      flex-shrink: 0;
-    }
-    .tab-btn {
-      flex: 1;
-      background: none;
-      border: none;
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 6px 4px 8px;
-      gap: 2px;
-      position: relative;
-      color: var(--text-sec);
-      transition: color .15s;
-      overflow: hidden;
-    }
-    .tab-btn.active-nav { color: var(--accent); }
-    .tab-btn.inactive-nav { opacity: .5; }
-    .tab-btn.inactive-nav:hover { opacity: .8; color: var(--text); }
-    .tab-btn ha-icon { --mdc-icon-size: 22px; }
-    .tab-btn span {
-      font-size: 10px;
-      font-weight: 500;
-      letter-spacing: .3px;
-      text-transform: uppercase;
-    }
-
-    /* Pill indicator above active tab (LMS-Material style) */
-    .pill {
-      position: absolute;
-      top: 0;
-      left: 28%;
-      right: 28%;
-      height: 3px;
-      border-radius: 0 0 3px 3px;
-      background: var(--accent);
-    }
-  `;
+  static styles = cardStyles;
 }
 
 declare global {
   interface HTMLElementTagNameMap {
     "ha-mass-card": HaMassCard;
   }
+  interface Window {
+    customCards?: Array<{
+      type: string;
+      name: string;
+      description?: string;
+      preview?: boolean;
+      documentationURL?: string;
+    }>;
+  }
 }
+
+// Im „Karte hinzufügen"-Picker registrieren — ohne das ist die Card nur per YAML einbindbar.
+window.customCards = window.customCards ?? [];
+window.customCards.push({
+  type: "ha-mass-card",
+  name: "Music Assistant Card",
+  description:
+    "Player, Queue & Browse direkt vom Music-Assistant-Server (Now Playing, Gruppieren, Warteschlange).",
+  preview: false,
+  documentationURL: "https://github.com/x-ingo/ha-mass-card",
+});
+
+// Versions-Banner in der Konsole — so lässt sich prüfen, welcher Build geladen ist
+// (wichtig wegen aggressivem Caching der HA-App, siehe README → Cache-Busting).
+console.info(
+  `%c ha-mass-card %c v${CARD_VERSION} `,
+  "color:#fff;background:#03a9f4;border-radius:3px 0 0 3px;padding:2px 4px",
+  "color:#fff;background:#555;border-radius:0 3px 3px 0;padding:2px 4px",
+);

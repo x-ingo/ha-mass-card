@@ -5,6 +5,7 @@ import type {
   MassEvent,
   Player,
   PlayerQueue,
+  ProviderManifest,
   QueueItem,
   ServerInfoMessage,
 } from "./types.js";
@@ -13,8 +14,15 @@ type EventHandler = (event: MassEvent) => void;
 type PendingCommand = {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
-  accumulated?: unknown[];  // für partial-Antworten bei großen Browse-Listen
+  timer?: ReturnType<typeof setTimeout>;
+  accumulated?: unknown[]; // für partial-Antworten bei großen Browse-Listen
 };
+
+/** Timeout pro Command — hängt der Server, darf die Promise nicht ewig offen bleiben (B1). */
+const COMMAND_TIMEOUT_MS = 10_000;
+/** Reconnect-Backoff (B2). */
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 
 export class MassClient {
   private ws: WebSocket | null = null;
@@ -25,6 +33,7 @@ export class MassClient {
   private connectResolve: ((info: ServerInfoMessage) => void) | null = null;
   private connectReject: ((err: Error) => void) | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
   private url: string;
   private token: string | undefined;
 
@@ -32,6 +41,10 @@ export class MassClient {
 
   onStateChange?: () => void;
   connected = false;
+  /** Auth ist endgültig fehlgeschlagen (Token ungültig) → kein Reconnect-Loop. */
+  authFailed = false;
+  /** letzte Fehlermeldung (für die UI). */
+  lastError: string | null = null;
 
   constructor(url: string, token?: string) {
     this.url = url;
@@ -50,10 +63,21 @@ export class MassClient {
 
   disconnect(): void {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this._rejectAllPending("Verbindung getrennt");
     this.ws?.close();
     this.ws = null;
     this.connected = false;
     this.connectPromise = null;
+  }
+
+  /** Alle offenen Commands abräumen (z.B. bei Disconnect) — keine ewig hängenden Promises. */
+  private _rejectAllPending(reason: string): void {
+    for (const [, p] of this.pending) {
+      if (p.timer) clearTimeout(p.timer);
+      p.reject(new Error(reason));
+    }
+    this.pending.clear();
   }
 
   onEvent(handler: EventHandler): () => void {
@@ -67,11 +91,22 @@ export class MassClient {
     const message_id = String(++this.msgCounter);
     const msg: CommandMessage = { message_id, command, args };
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(message_id, {
-        resolve: resolve as (v: unknown) => void,
-        reject,
-      });
-      this.ws!.send(JSON.stringify(msg));
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error("Nicht mit Music Assistant verbunden"));
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (this.pending.delete(message_id))
+          reject(new Error(`Timeout: '${command}' ohne Antwort (${COMMAND_TIMEOUT_MS / 1000}s)`));
+      }, COMMAND_TIMEOUT_MS);
+      this.pending.set(message_id, { resolve: resolve as (v: unknown) => void, reject, timer });
+      try {
+        this.ws.send(JSON.stringify(msg));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(message_id);
+        reject(err);
+      }
     });
   }
 
@@ -120,8 +155,56 @@ export class MassClient {
     return this.sendCommand("music/browse", path ? { path } : {});
   }
 
+  getProviderManifests(): Promise<ProviderManifest[]> {
+    return this.sendCommand("providers/manifests");
+  }
+
   playMedia(queue_id: string, uri: string, option = "play"): Promise<void> {
     return this.sendCommand("player_queues/play_media", { queue_id, media: uri, option });
+  }
+
+  // --- Player power & grouping ---
+
+  setPower(player_id: string, powered: boolean): Promise<void> {
+    return this.sendCommand("players/cmd/power", { player_id, powered });
+  }
+
+  setVolumeMuted(player_id: string, muted: boolean): Promise<void> {
+    return this.sendCommand("players/cmd/volume_mute", { player_id, muted });
+  }
+
+  /**
+   * Player zu einem Ziel-Player (Sync-Leader/Gruppe) hinzufügen/entfernen.
+   * Ein einziger Delta-Befehl statt n Einzelbefehle (siehe set_members in MA).
+   */
+  setMembers(
+    target_player: string,
+    player_ids_to_add: string[],
+    player_ids_to_remove: string[],
+  ): Promise<void> {
+    return this.sendCommand("players/cmd/set_members", {
+      target_player,
+      player_ids_to_add,
+      player_ids_to_remove,
+    });
+  }
+
+  ungroup(player_id: string): Promise<void> {
+    return this.sendCommand("players/cmd/ungroup", { player_id });
+  }
+
+  // --- Queue editing ---
+
+  /** pos_shift: >0 = nach unten, <0 = nach oben, 0 = an den Anfang (als Nächstes). */
+  moveQueueItem(queue_id: string, queue_item_id: string, pos_shift: number): Promise<void> {
+    return this.sendCommand("player_queues/move_item", { queue_id, queue_item_id, pos_shift });
+  }
+
+  deleteQueueItem(queue_id: string, queue_item_id: string): Promise<void> {
+    return this.sendCommand("player_queues/delete_item", {
+      queue_id,
+      item_id_or_index: queue_item_id,
+    });
   }
 
   // Internal
@@ -140,11 +223,14 @@ export class MassClient {
     };
 
     ws.onerror = () => {
+      if (!this.lastError) this.lastError = "WebSocket-Fehler";
       this.connectReject?.(new Error("WebSocket error"));
     };
 
     ws.onclose = () => {
       this.connected = false;
+      // offene Commands sofort abräumen statt sie in den Timeout laufen zu lassen
+      this._rejectAllPending("Verbindung unterbrochen");
       this.onStateChange?.();
       this._scheduleReconnect();
     };
@@ -153,13 +239,15 @@ export class MassClient {
   private async _handleMessage(msg: IncomingMessage): Promise<void> {
     // Server info is the first message (no type field in the raw JSON —
     // we detect it by the presence of server_version)
-    const raw = msg as Record<string, unknown>;
+    const raw = msg as unknown as Record<string, unknown>;
 
     if ("server_version" in raw) {
       this.serverInfo = raw as unknown as ServerInfoMessage;
       if (this.token) {
         await this._authenticate(this.token);
       } else {
+        this.reconnectAttempts = 0;
+        this.lastError = null;
         this.connected = true;
         this.onStateChange?.();
         this.connectResolve?.(this.serverInfo);
@@ -174,6 +262,7 @@ export class MassClient {
       if (!pending) return;
 
       if ("error_code" in raw) {
+        if (pending.timer) clearTimeout(pending.timer);
         this.pending.delete(id);
         pending.reject(new Error(String(raw["details"])));
         return;
@@ -184,14 +273,18 @@ export class MassClient {
 
       if (isPartial && Array.isArray(chunk)) {
         (pending.accumulated ??= []).push(...chunk);
-        return;  // weiter auf finale Antwort warten
+        // Server antwortet → Timeout entschärfen (Stream läuft).
+        if (pending.timer) {
+          clearTimeout(pending.timer);
+          pending.timer = undefined;
+        }
+        return; // weiter auf finale Antwort warten
       }
 
+      if (pending.timer) clearTimeout(pending.timer);
       this.pending.delete(id);
       pending.resolve(
-        pending.accumulated && Array.isArray(chunk)
-          ? [...pending.accumulated, ...chunk]
-          : chunk,
+        pending.accumulated && Array.isArray(chunk) ? [...pending.accumulated, ...chunk] : chunk,
       );
       return;
     }
@@ -209,9 +302,20 @@ export class MassClient {
       command: "auth",
       args: { token },
     };
+    const timer = setTimeout(() => {
+      if (this.pending.delete(message_id)) {
+        this.lastError = "Authentifizierung: Timeout";
+        this.connectReject?.(new Error(this.lastError));
+      }
+    }, COMMAND_TIMEOUT_MS);
     return new Promise<void>((resolve, reject) => {
       this.pending.set(message_id, {
+        timer,
         resolve: () => {
+          if (timer) clearTimeout(timer);
+          this.reconnectAttempts = 0;
+          this.authFailed = false;
+          this.lastError = null;
           this.connected = true;
           this.onStateChange?.();
           this.connectResolve?.(this.serverInfo!);
@@ -219,7 +323,11 @@ export class MassClient {
           resolve();
         },
         reject: (err) => {
-          this.connectReject?.(err as Error);
+          if (timer) clearTimeout(timer);
+          // Auth-Fehler ist endgültig (Token ungültig) → kein Reconnect-Loop.
+          this.authFailed = true;
+          this.lastError = `Token ungültig/abgelehnt: ${err instanceof Error ? err.message : err}`;
+          this.connectReject?.(new Error(this.lastError));
           reject(err);
         },
       });
@@ -229,10 +337,16 @@ export class MassClient {
 
   private _scheduleReconnect(): void {
     if (this.reconnectTimer) return;
+    if (this.authFailed) return; // Token ungültig → erneutes Verbinden bringt nichts
+    // exponentielles Backoff mit Jitter, gedeckelt (B2)
+    const delay =
+      Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** this.reconnectAttempts) +
+      Math.random() * 500;
+    this.reconnectAttempts++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connectPromise = null;
       this.connect();
-    }, 5000);
+    }, delay);
   }
 }

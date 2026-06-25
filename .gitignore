@@ -4,3 +4,8 @@ node_modules/
 .claude/
 CLAUDE.md
 PLAN.md
+
+# Interne Planungsdokumente (enthalten Heimnetz-Details) — nicht öffentlich
+LMS-HA-INTEGRATION.md
+UI-ANFORDERUNGEN.md
+VERBESSERUNGEN.md

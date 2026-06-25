@@ -1,0 +1,83 @@
+// Backend-Abstraktion (Phase 1): Die UI spricht ausschließlich dieses Interface.
+// Konkrete Backends liefern dieselben normalisierten DTOs (mass/types.ts = kanonisches
+// Card-Modell): MassBackend = Music-Assistant-WebSocket; später LmsHaBackend = LMS über `hass`.
+
+import type {
+  BrowseItem,
+  HomeAssistant,
+  Player,
+  PlayerQueue,
+  ProviderManifest,
+  QueueItem,
+  RepeatMode,
+} from "../mass/types.js";
+
+/** Optionen für `playMedia` (entspricht MAs enqueue-Modi). */
+export type PlayMediaOption = "play" | "replace" | "next" | "add";
+
+/**
+ * Normalisiertes Änderungs-Signal eines Backends. MA übersetzt seine WS-Events hierauf;
+ * künftige Backends (LMS über HA) erzeugen dieselben Signale aus ihren State-Diffs.
+ */
+export type BackendEvent =
+  | { kind: "players" }
+  | { kind: "queues" }
+  | { kind: "queue-items"; playerId: string }
+  | { kind: "elapsed"; playerId: string; elapsed: number };
+
+/**
+ * Quelle/Steuerschnittstelle für Player. Die UI hängt nur an diesem Interface, nie an
+ * einem konkreten Protokoll-Client.
+ */
+export interface Backend {
+  // --- Lifecycle / Verbindung ---
+  connect(): Promise<void>;
+  disconnect(): void;
+  readonly connected: boolean;
+  /** Auth endgültig fehlgeschlagen (Token ungültig) → kein Reconnect-Loop. */
+  readonly authFailed: boolean;
+  readonly lastError: string | null;
+  /** Wird bei Verbindungs-/Auth-Zustandswechsel gerufen. */
+  onStateChange?: () => void;
+  /** Normalisierte Änderungs-Events abonnieren; Rückgabe = Unsubscribe. */
+  onEvent(handler: (event: BackendEvent) => void): () => void;
+  /**
+   * Aktuelles `hass`-Objekt nachreichen. MA ignoriert das (Direkt-WS); Backends, die über
+   * `hass` arbeiten (LmsHaBackend), leiten daraus State ab und emittieren BackendEvents.
+   */
+  updateHass?(hass: HomeAssistant | undefined): void;
+  /**
+   * Aktuell gewählten Player mitteilen. Relevant für `browse` (Wurzel): die Registry routet
+   * den Browse-Tab an die Quelle des gewählten Players; das LMS-Backend wählt damit die
+   * Entity für `media_player/browse_media`. MA ignoriert es.
+   */
+  setActivePlayer?(playerId: string | null): void;
+
+  // --- Daten ---
+  getPlayers(): Promise<Player[]>;
+  getQueues(): Promise<PlayerQueue[]>;
+  getQueueItems(playerId: string): Promise<QueueItem[]>;
+  getProviderManifests(): Promise<ProviderManifest[]>;
+  browse(path?: string): Promise<BrowseItem[]>;
+
+  // --- Transport / Wiedergabe ---
+  playPause(playerId: string): Promise<void>;
+  next(playerId: string): Promise<void>;
+  previous(playerId: string): Promise<void>;
+  seek(playerId: string, position: number): Promise<void>;
+  setShuffle(playerId: string, enabled: boolean): Promise<void>;
+  setRepeat(playerId: string, mode: RepeatMode): Promise<void>;
+  playIndex(playerId: string, index: number): Promise<void>;
+  playMedia(playerId: string, uri: string, option: PlayMediaOption): Promise<void>;
+
+  // --- Queue-Editing ---
+  moveQueueItem(playerId: string, itemId: string, posShift: number): Promise<void>;
+  deleteQueueItem(playerId: string, itemId: string): Promise<void>;
+
+  // --- Player ---
+  setVolume(playerId: string, volume: number): Promise<void>;
+  setMuted(playerId: string, muted: boolean): Promise<void>;
+  setPower(playerId: string, on: boolean): Promise<void>;
+  setMembers(targetPlayerId: string, add: string[], remove: string[]): Promise<void>;
+  ungroup(playerId: string): Promise<void>;
+}
