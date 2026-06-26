@@ -28,7 +28,9 @@ import {
   smartBrowseLayout,
 } from "./util.js";
 
-const CARD_VERSION = "0.10.1";
+// Wird beim Build aus package.json injiziert (vite.config.ts `define`); Fallback für Tests/tsc.
+declare const __CARD_VERSION__: string;
+const CARD_VERSION = typeof __CARD_VERSION__ !== "undefined" ? __CARD_VERSION__ : "dev";
 
 type Tab = "playing" | "queue" | "browse";
 type BrowseLayout = "list" | "grid";
@@ -58,8 +60,18 @@ export class HaMassCard extends LitElement {
     path: string | undefined;
     name: string;
     image?: MediaItemImage;
+    /** Gesetzt ⇔ abspielbarer Container (Album/Playlist/Artist/…) → F4-Aktionsleiste. */
+    uri?: string;
+    /** Medientyp des Containers (für aria-label / Tooltip). */
+    mediaType?: string;
+    /** Gesetzt ⇔ Suchergebnis-Ebene → beim (Zurück-)Laden wird die Suche erneut ausgeführt. */
+    search?: { path: string; term: string };
   }[] = [];
   @state() private _browseError: string | null = null;
+  /** Such-Eingabe offen? Pfad = Such-Knoten (media_type "search"). */
+  @state() private _searchOpen = false;
+  @state() private _searchPath: string | null = null;
+  @state() private _searchValue = "";
   @state() private _toast: string | null = null;
   @state() private _groupDialogOpen = false;
   @state() private _groupSelection = new Set<string>();
@@ -1009,10 +1021,24 @@ export class HaMassCard extends LitElement {
     const raw = item as unknown as Record<string, unknown>;
     const name = item.name || (raw["sort_name"] as string) || item.item_id || "—";
 
+    // Such-Eingabe-Knoten → Eingabefeld öffnen statt navigieren.
+    if (item.media_type === "search") {
+      this._openSearch(item.path ?? null);
+      return;
+    }
+
     if (item.media_type === "folder") {
+      // F4: Manche Ordner sind als Ganzes abspielbar (LMS-Plugin-Container wie Spotty-Playlists),
+      // obwohl HA sie nicht als nav-Typ mit uri liefert. Das Backend entscheidet die Play-URI.
       this._browseStack = [
         ...this._browseStack,
-        { path: item.path, name, image: this._itemImage(item) ?? undefined },
+        {
+          path: item.path,
+          name,
+          image: this._itemImage(item) ?? undefined,
+          uri: this._backend?.folderPlayUri?.(item),
+          mediaType: item.media_type,
+        },
       ];
       await this._loadBrowse(item.path);
       return;
@@ -1023,7 +1049,13 @@ export class HaMassCard extends LitElement {
     if (HaMassCard._NAV_TYPES.has(item.media_type) && item.uri) {
       this._browseStack = [
         ...this._browseStack,
-        { path: item.uri, name, image: this._itemImage(item) ?? undefined },
+        {
+          path: item.uri,
+          name,
+          image: this._itemImage(item) ?? undefined,
+          uri: item.uri,
+          mediaType: item.media_type,
+        },
       ];
       await this._loadBrowse(item.uri);
       return;
@@ -1034,11 +1066,19 @@ export class HaMassCard extends LitElement {
   }
 
   private _quickPlay(item: BrowseItem, option: "play" | "next" | "add") {
-    if (!item.uri || !this._selectedPlayerId || !this._backend) return;
+    if (item.uri) this._playUri(item.uri, option);
+  }
+
+  /**
+   * Spielt/reiht eine beliebige URI ein — Einzel-Item (F2) wie ganzer Container (F4)
+   * nutzen dieselbe Pipeline: Tab-Wechsel, Toast-Texte, Refresh, Fehler-Toast.
+   */
+  private _playUri(uri: string, option: "play" | "next" | "add") {
+    if (!this._selectedPlayerId || !this._backend) return;
     // "Jetzt spielen" soll die Queue ersetzen (REPLACE), nicht nur einfügen (PLAY).
     const maOption = option === "play" ? "replace" : option;
     this._backend
-      .playMedia(this._selectedPlayerId, item.uri, maOption)
+      .playMedia(this._selectedPlayerId, uri, maOption)
       .then(() => this._refreshQueues())
       .catch((err) => this._showToast(String(err instanceof Error ? err.message : err)));
 
@@ -1064,7 +1104,56 @@ export class HaMassCard extends LitElement {
     stack.pop();
     this._browseStack = stack;
     const parent = stack[stack.length - 1];
-    await this._loadBrowse(parent?.path);
+    // Zurück auf eine Suchergebnis-Ebene → Suche erneut ausführen, sonst normal browsen.
+    if (parent?.search) await this._loadSearch(parent.search);
+    else await this._loadBrowse(parent?.path);
+  }
+
+  // --- Suche (App-Kontext, z. B. Spotty) ---
+
+  private _openSearch(path: string | null) {
+    if (!path) return;
+    this._searchPath = path;
+    this._searchValue = "";
+    this._searchOpen = true;
+    // Fokus ins Eingabefeld, sobald gerendert.
+    this.updateComplete.then(() => {
+      const el = this.renderRoot.querySelector<HTMLInputElement>(".search-input");
+      el?.focus();
+    });
+  }
+
+  private _cancelSearch() {
+    this._searchOpen = false;
+    this._searchValue = "";
+    this._searchPath = null;
+  }
+
+  private async _submitSearch() {
+    const term = this._searchValue.trim();
+    const path = this._searchPath;
+    if (!term || !path) return;
+    this._searchOpen = false;
+    // Neue Browse-Ebene für die Treffer; Parameter merken (Zurück-Navigation re-runnt die Suche).
+    this._browseStack = [...this._browseStack, { path: undefined, name: `Suche: ${term}`, search: { path, term } }];
+    await this._loadSearch({ path, term });
+  }
+
+  private async _loadSearch(s: { path: string; term: string }) {
+    if (!this._backend?.search) return;
+    const gen = ++this._browseGeneration;
+    this._browseLoading = true;
+    this._browseError = null;
+    try {
+      const items = await this._backend.search(s.path, s.term);
+      if (this._browseGeneration !== gen) return;
+      this._browseItems = items;
+    } catch (e) {
+      if (this._browseGeneration !== gen) return;
+      this._browseError = String(e instanceof Error ? e.message : e);
+    } finally {
+      if (this._browseGeneration === gen) this._browseLoading = false;
+    }
   }
 
   private _renderBrowse() {
@@ -1073,24 +1162,43 @@ export class HaMassCard extends LitElement {
 
     const layout = this._browseLayout;
 
+    // F4: Aktionen auf den ganzen Container nur bei abspielbarem Nav-Container (uri gesetzt)
+    // und nur bei befüllter Liste (nicht während Laden/Fehler/leer, F4c).
+    const container = this._browseStack[this._browseStack.length - 1];
+    const showActions =
+      !!container?.uri &&
+      !this._browseLoading &&
+      !this._browseError &&
+      this._browseItems.length > 0 &&
+      // Nur wenn die geladene Liste aus abspielbaren Einträgen besteht (Tracks/Alben mit uri).
+      // Schließt reine Navigations-Ordner aus (z. B. Spotty „Suchen"/„Genres", App-Wurzel),
+      // deren Kinder selbst wieder uri-lose Ordner sind.
+      this._browseItems.every((i) => !!i.uri);
+    const noPlayer = !this._selectedPlayerId;
+
     return html`
       <div class="browse-view">
-        <!-- Breadcrumb / Back / Layout-Toggle -->
+        <!-- Breadcrumb / Back / Container-Aktionen / Layout-Toggle -->
         <div class="browse-header">
-          ${!inRoot
-            ? html` <button class="icon-btn back-btn" @click=${this._onBrowseBack}>
-                <ha-icon icon="mdi:arrow-left"></ha-icon>
-              </button>`
-            : nothing}
-          <span class="browse-title">${currentName}</span>
-          <span class="browse-spacer"></span>
-          <button
-            class="icon-btn layout-btn"
-            title=${layout === "grid" ? "Als Liste anzeigen" : "Als Raster anzeigen"}
-            @click=${() => this._toggleBrowseLayout(layout)}
-          >
-            <ha-icon icon=${layout === "grid" ? "mdi:view-list" : "mdi:view-grid"}></ha-icon>
-          </button>
+          ${this._searchOpen
+            ? this._renderSearchBar()
+            : html`
+                ${!inRoot
+                  ? html` <button class="icon-btn back-btn" @click=${this._onBrowseBack}>
+                      <ha-icon icon="mdi:arrow-left"></ha-icon>
+                    </button>`
+                  : nothing}
+                <span class="browse-title">${currentName}</span>
+                <span class="browse-spacer"></span>
+                ${showActions ? this._renderContainerActions(container!.uri!, noPlayer) : nothing}
+                <button
+                  class="icon-btn layout-btn"
+                  title=${layout === "grid" ? "Als Liste anzeigen" : "Als Raster anzeigen"}
+                  @click=${() => this._toggleBrowseLayout(layout)}
+                >
+                  <ha-icon icon=${layout === "grid" ? "mdi:view-list" : "mdi:view-grid"}></ha-icon>
+                </button>
+              `}
         </div>
 
         <!-- Body: Loading / Error / Items -->
@@ -1106,6 +1214,68 @@ export class HaMassCard extends LitElement {
                     ${this._browseItems.map((item) => this._renderBrowseItem(item, inRoot))}
                   </div>`}
       </div>
+    `;
+  }
+
+  /** Such-Eingabezeile im Browse-Header (App-Kontext, z. B. Spotty). */
+  private _renderSearchBar() {
+    return html`
+      <ha-icon class="search-icon" icon="mdi:magnify"></ha-icon>
+      <input
+        class="search-input"
+        type="search"
+        .value=${this._searchValue}
+        placeholder="Suchbegriff…"
+        @input=${(e: Event) => (this._searchValue = (e.target as HTMLInputElement).value)}
+        @keydown=${(e: KeyboardEvent) => {
+          if (e.key === "Enter") this._submitSearch();
+          else if (e.key === "Escape") this._cancelSearch();
+        }}
+      />
+      <button class="icon-btn" title="Suchen" @click=${this._submitSearch}>
+        <ha-icon icon="mdi:magnify"></ha-icon>
+      </button>
+      <button class="icon-btn" title="Abbrechen" @click=${this._cancelSearch}>
+        <ha-icon icon="mdi:close"></ha-icon>
+      </button>
+    `;
+  }
+
+  /** F4: Drei Knöpfe (Play/Als Nächstes/Zur Warteschlange) für den ganzen Container + Trenner. */
+  private _renderContainerActions(uri: string, disabled: boolean) {
+    const act = (option: "play" | "next" | "add") => () => {
+      if (!disabled) this._playUri(uri, option);
+    };
+    const tip = (label: string) => (disabled ? "Kein Player gewählt" : label);
+    return html`
+      <button
+        class="bact"
+        aria-label="Jetzt spielen"
+        title=${tip("Jetzt spielen")}
+        ?disabled=${disabled}
+        @click=${act("play")}
+      >
+        <ha-icon icon="mdi:play"></ha-icon>
+      </button>
+      <button
+        class="bact"
+        aria-label="Als Nächstes"
+        title=${tip("Als Nächstes")}
+        ?disabled=${disabled}
+        @click=${act("next")}
+      >
+        <ha-icon icon="mdi:playlist-play"></ha-icon>
+      </button>
+      <button
+        class="bact"
+        aria-label="Zur Warteschlange"
+        title=${tip("Zur Warteschlange")}
+        ?disabled=${disabled}
+        @click=${act("add")}
+      >
+        <ha-icon icon="mdi:playlist-plus"></ha-icon>
+      </button>
+      <span class="browse-header-divider"></span>
     `;
   }
 
@@ -1342,6 +1512,7 @@ export class HaMassCard extends LitElement {
         radio: "mdi:radio",
         podcast: "mdi:podcast",
         audiobook: "mdi:book-music",
+        search: "mdi:magnify",
       }[mediaType] ?? "mdi:music"
     );
   }

@@ -9,6 +9,7 @@ import {
   featuresFromBitmask,
   isLmsMediaPath,
   mapBrowseChild,
+  mapRawItem,
   mapHaPlayer,
   mapHaQueue,
   mapPlaybackState,
@@ -198,6 +199,146 @@ describe("Gruppieren (join/unjoin über hass)", () => {
   });
 });
 
+describe("mapRawItem (rohes App-Menü)", () => {
+  it("type:search → media_type 'search' mit path", () => {
+    const i = mapRawItem({ id: "1.0", name: "Neue Suche", type: "search", hasitems: 1 }, "spotty")!;
+    expect(i.media_type).toBe("search");
+    expect(i.path).toBe(encodeMedia("app-spotty", "1.0"));
+    expect(i.uri).toBeUndefined();
+  });
+
+  it("isaudio + url → Track mit music-uri (spotify://)", () => {
+    const i = mapRawItem(
+      { id: "1.0_b.6", name: "Kong", isaudio: 1, hasitems: 1, url: "spotify://track:abc" },
+      "spotty",
+    )!;
+    expect(i.media_type).toBe("track");
+    expect(i.uri).toBe(encodeMedia("music", "spotify://track:abc"));
+  });
+
+  it("hasitems ohne audio → Ordner (raw weiterbrowsen)", () => {
+    const i = mapRawItem({ id: "1.0_b.1", name: "Alben", isaudio: 0, hasitems: 1 }, "spotty")!;
+    expect(i.media_type).toBe("folder");
+    expect(i.path).toBe(encodeMedia("app-spotty", "1.0_b.1"));
+  });
+
+  it("Container mit eigener url → Ordner + Play-uri (F4)", () => {
+    const i = mapRawItem(
+      { id: "1.0_b.1.2", name: "Migration", isaudio: 0, hasitems: 1, url: "spotify://album:xyz" },
+      "spotty",
+    )!;
+    expect(i.media_type).toBe("folder");
+    expect(i.uri).toBe(encodeMedia("music", "spotify://album:xyz"));
+  });
+
+  it("weder audio noch hasitems → null", () => {
+    expect(mapRawItem({ id: "x", name: "Info", type: "text" }, "spotty")).toBeNull();
+  });
+
+  it("Bild: /imageproxy/<encoded>/… → eingebettete CDN-URL direkt", () => {
+    const i = mapRawItem(
+      {
+        id: "1",
+        name: "T",
+        isaudio: 1,
+        url: "spotify://track:1",
+        image: "/imageproxy/https%3A%2F%2Fi.scdn.co%2Fimage%2Fab123/image.png",
+      },
+      "spotty",
+    )!;
+    expect(i.image?.path).toBe("https://i.scdn.co/image/ab123");
+  });
+});
+
+describe("search (App-Kontext, roh über call_query)", () => {
+  it("feuert spotty items …search… want_url:1 und löst Treffer aus query_result", async () => {
+    type Call = { domain: string; service: string; data?: Record<string, unknown> };
+    const calls: Call[] = [];
+    const states: Record<string, HassEntityState> = {
+      "media_player.arzi": {
+        entity_id: "media_player.arzi",
+        state: "playing",
+        attributes: {},
+      } as unknown as HassEntityState,
+    };
+    const hass = {
+      states,
+      callService: (domain: string, service: string, data?: Record<string, unknown>) => {
+        calls.push({ domain, service, data });
+        return Promise.resolve();
+      },
+    } as unknown as HomeAssistant;
+    const backend = new LmsHaBackend(["media_player.arzi"], "http://ha");
+    backend.updateHass(hass); // initial connect
+
+    const p = backend.search(encodeMedia("app-spotty", "1.0"), "bonobo");
+
+    // call_query mit den richtigen Parametern abgesetzt?
+    const cq = calls.find((c) => c.service === "call_query" && c.data?.command === "spotty");
+    expect(cq).toBeTruthy();
+    expect(cq!.data!.parameters).toEqual([
+      "items",
+      "0",
+      "200",
+      "want_url:1",
+      "item_id:1.0",
+      "search:bonobo",
+    ]);
+
+    // Ergebnis trifft asynchron im query_result ein → updateHass löst die Suche auf.
+    states["media_player.arzi"].attributes = {
+      query_result: {
+        count: 2,
+        title: "bonobo",
+        loop_loop: [
+          { id: "1.0_b.6", name: "Kong", isaudio: 1, hasitems: 1, url: "spotify://track:abc" },
+          { id: "1.0_b.1", name: "Alben", isaudio: 0, hasitems: 1 },
+        ],
+      },
+    } as unknown as HassEntityState["attributes"];
+    backend.updateHass(hass);
+
+    const items = await p;
+    expect(items).toHaveLength(2);
+    expect(items[0].media_type).toBe("track");
+    expect(items[0].uri).toBe(encodeMedia("music", "spotify://track:abc"));
+    expect(items[1].media_type).toBe("folder");
+  });
+});
+
+describe("updateHass: queue-items-Event bei Playlist-Änderung", () => {
+  const stateWith = (qr: Record<string, unknown> | undefined) =>
+    ({
+      states: {
+        "media_player.arzi": {
+          entity_id: "media_player.arzi",
+          state: "playing",
+          attributes: qr ? { query_result: qr } : {},
+        },
+      },
+    }) as unknown as HomeAssistant;
+
+  it("emittiert queue-items nur wenn sich der Queue-Diskriminator ändert", () => {
+    const backend = new LmsHaBackend(["media_player.arzi"], "http://ha");
+    const events: string[] = [];
+    backend.onEvent((e) => {
+      if (e.kind === "queue-items") events.push(e.playerId);
+    });
+
+    // 1. Update = initial (markiert nur verbunden, kein Event).
+    backend.updateHass(stateWith({ playlist_timestamp: 1, playlist_cur_index: 0, playlist_loop: [{}] }));
+    expect(events).toEqual([]);
+
+    // Playlist mutiert (timestamp + Länge) → genau ein queue-items-Event für diesen Player.
+    backend.updateHass(stateWith({ playlist_timestamp: 2, playlist_cur_index: 0, playlist_loop: [{}, {}] }));
+    expect(events).toEqual([nsId("media_player.arzi")]);
+
+    // Gleiche Queue, nur erneuter Push → kein weiteres queue-items-Event.
+    backend.updateHass(stateWith({ playlist_timestamp: 2, playlist_cur_index: 0, playlist_loop: [{}, {}] }));
+    expect(events).toEqual([nsId("media_player.arzi")]);
+  });
+});
+
 describe("encodeMedia / decodeMedia", () => {
   it("kodiert content_type + content_id verlustfrei", () => {
     const enc = encodeMedia("app-spotty", "spotify:playlist:abc/def?x=1");
@@ -254,6 +395,25 @@ describe("mapBrowseChild", () => {
     expect(mapBrowseChild(child({}), "http://ha")).toBeNull();
   });
 
+  it("folderPlayUri: Ordner → dessen path (LMS-Pfad ist abspielbar, F4)", () => {
+    const backend = new LmsHaBackend(["media_player.arzi"], "http://ha");
+    const folder = mapBrowseChild(
+      child({ media_class: "directory", can_expand: true, can_play: false }),
+      "http://ha",
+    )!;
+    expect(folder.media_type).toBe("folder");
+    expect(backend.folderPlayUri(folder)).toBe(folder.path);
+  });
+
+  it("folderPlayUri: Nav-Item → dessen uri", () => {
+    const backend = new LmsHaBackend(["media_player.arzi"], "http://ha");
+    const album = mapBrowseChild(
+      child({ media_class: "album", can_expand: true, can_play: true }),
+      "http://ha",
+    )!;
+    expect(backend.folderPlayUri(album)).toBe(album.uri);
+  });
+
   it("Thumbnail relativ → absolut über Origin", () => {
     const i = mapBrowseChild(
       child({ can_play: true, thumbnail: "/api/media_player_proxy/x" }),
@@ -300,20 +460,23 @@ describe("Browse/Play über hass", () => {
     expect(items[0].media_type).toBe("folder");
   });
 
-  it("playMedia dekodiert uri → media_player.play_media mit enqueue", async () => {
+  it("playMedia dekodiert uri → media_player.play_media mit enqueue + frischer Queue-Poll", async () => {
     const { backend, calls } = mk({ title: "x", media_content_type: "", media_content_id: "" });
     await backend.playMedia(nsId("media_player.arzi"), encodeMedia("app-spotty", "spotify:track:1"), "replace");
-    expect(calls).toEqual([
-      {
-        service: "play_media",
-        data: {
-          entity_id: "media_player.arzi",
-          media_content_id: "spotify:track:1",
-          media_content_type: "app-spotty",
-          enqueue: "replace",
-        },
+    // Erster Call = play_media; danach sofortiger call_query status (Queue-Tab zieht nach).
+    expect(calls[0]).toEqual({
+      service: "play_media",
+      data: {
+        entity_id: "media_player.arzi",
+        media_content_id: "spotify:track:1",
+        media_content_type: "app-spotty",
+        enqueue: "replace",
       },
-    ]);
+    });
+    expect(calls[1]).toEqual({
+      service: "call_query",
+      data: { entity_id: "media_player.arzi", command: "status", parameters: ["0", "999", "tags:acdgKlNuxJ"] },
+    });
   });
 });
 

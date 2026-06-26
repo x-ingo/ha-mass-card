@@ -59,6 +59,18 @@ export interface Backend {
   getQueueItems(playerId: string): Promise<QueueItem[]>;
   getProviderManifests(): Promise<ProviderManifest[]>;
   browse(path?: string): Promise<BrowseItem[]>;
+  /**
+   * Abspielbare URI für einen Ordner-Container, falls das Backend ihn als Ganzes abspielen kann
+   * (LMS: der encodierte Pfad ist auch ein gültiges `play_media`-Ziel — auch bei `can_play=false`,
+   * z. B. Spotty-Playlists). MA-Ordner sind nicht als Einheit abspielbar → undefined.
+   */
+  folderPlayUri?(item: BrowseItem): string | undefined;
+  /**
+   * Suche im App-Kontext (LMS-Plugin wie Spotty): `searchPath` ist der Pfad des Such-Knotens
+   * (media_type "search"), `term` der Suchbegriff. Liefert Treffer als BrowseItem[]. Backends
+   * ohne App-Suche implementieren das nicht.
+   */
+  search?(searchPath: string, term: string): Promise<BrowseItem[]>;
 
   // --- Transport / Wiedergabe ---
   playPause(playerId: string): Promise<void>;

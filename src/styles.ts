@@ -438,12 +438,45 @@ export const cardStyles = css`
     align-items: center;
     justify-content: center;
   }
-  .bact:hover {
+  .bact:hover:not(:disabled) {
     color: var(--text);
     background: rgba(0, 0, 0, 0.06);
   }
+  .bact:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   .bact ha-icon {
     --mdc-icon-size: 20px;
+  }
+  /* F4: Container-Aktionen im Browse-Header — größere Trefferfläche (WCAG 2.5.8), Icon unverändert. */
+  .browse-header .bact {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .browse-header-divider {
+    width: 1px;
+    align-self: stretch;
+    margin: 6px 4px;
+    background: var(--divider);
+  }
+  .search-icon {
+    --mdc-icon-size: 20px;
+    color: var(--text-sec);
+    flex-shrink: 0;
+  }
+  .search-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
+    padding: 4px 2px;
+  }
+  .search-input::placeholder {
+    color: var(--text-sec);
   }
 
   /* ── Toast ── */

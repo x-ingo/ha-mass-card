@@ -35,6 +35,8 @@ const LMS_MEDIA_MARKER = "lmsmedia:";
 /** Poll-Intervall für die volle Queue des aktiven LMS-Players (query_result wird nur durch
  *  unsere call_query-Aufrufe aktualisiert → ohne Poll bliebe der current-Marker stehen). */
 const QUEUE_POLL_MS = 5000;
+/** Obergrenze für rohes App-Browse/Suche (`<app> items 0 N`). */
+const RAW_BROWSE_LIMIT = 200;
 /** LMS-status-Tags: a=artist, c=coverid, d=duration, g=genre, K=artwork_url, l=album, N/u/x/J = remote-Infos. */
 const STATUS_TAGS = "tags:acdgKlNuxJ";
 
@@ -121,6 +123,76 @@ export function mapBrowseChild(c: HaBrowseMedia, origin: string): BrowseItem | n
   if (mediaType === "folder") item.path = encoded;
   else item.uri = encoded;
   return item;
+}
+
+/** Ein Item aus dem rohen LMS-App-Menü (`<app> items …` → `loop_loop`). */
+export interface LmsRawItem {
+  id?: string | number;
+  name?: string;
+  text?: string;
+  type?: string;
+  image?: string;
+  icon?: string;
+  url?: string;
+  isaudio?: number | boolean;
+  hasitems?: number | boolean;
+}
+
+/**
+ * Rohes App-Menü-Item → BrowseItem (rein, testbar). App-Inhalte (Spotty u. a.) werden direkt
+ * über LMS-RPC gebrowst (nicht über HAs `browse_media`), damit Such-Knoten (`type:"search"`)
+ * und `want_url`-Track-URLs sichtbar werden. `appCmd` z. B. "spotty" → contentType "app-spotty".
+ */
+/**
+ * Bild eines rohen App-Items in eine browserladbare URL wandeln. LMS liefert oft
+ * `/imageproxy/<urlencoded-https-URL>/image.png` (Proxy läuft auf LMS:9000, nicht auf der
+ * HA-Origin) — die echte CDN-URL (z. B. Spotify) steckt aber encodiert darin und ist direkt
+ * ladbar. Sonst: absolute http-URL übernehmen, relative an die (HA-)Origin hängen.
+ */
+export function rawImageUrl(image: string | undefined): string | null {
+  if (!image) return null;
+  // LMS-Imageproxy bettet oft die echte CDN-URL urlencodiert ein → direkt herausziehen.
+  const m = /^\/imageproxy\/([^/]+)/.exec(image);
+  if (m) {
+    try {
+      const inner = decodeURIComponent(m[1]);
+      if (inner.startsWith("http")) return inner;
+    } catch {
+      /* fällt unten durch */
+    }
+  }
+  if (image.startsWith("http")) return image;
+  // Übrige LMS-relative Pfade (Plugin-Glyphen, lokale Coverart) sind ohne LMS-Origin nicht
+  // ladbar → null, damit die Card auf das Standard-Icon zurückfällt statt grauem Broken-Image.
+  return null;
+}
+
+export function mapRawItem(it: LmsRawItem, appCmd: string): BrowseItem | null {
+  const id = String(it.id ?? "");
+  const name = it.name ?? it.text ?? "";
+  const ct = "app-" + appCmd;
+  const img = rawImageUrl(it.image ?? it.icon);
+  const image: MediaItemImage | undefined = img
+    ? { type: "thumb", path: img, provider: "", remotely_accessible: true }
+    : undefined;
+  const url = typeof it.url === "string" ? it.url : undefined;
+
+  // Such-Eingabe-Knoten → eigener Medientyp, die Card öffnet darauf das Eingabefeld.
+  if (it.type === "search") {
+    return { media_type: "search", item_id: id, name, image, path: encodeMedia(ct, id) };
+  }
+  // Track mit Stream-URL (want_url) → spielbar über play_media(music, spotify://…).
+  if (it.isaudio && url) {
+    return { media_type: "track", item_id: id, name, image, uri: encodeMedia("music", url) };
+  }
+  // Navigierbarer Container → Ordner (raw weiterbrowsen). Hat er eine eigene URL
+  // (z. B. spotify://album:…), zusätzlich als Play-Ziel hinterlegen (F4).
+  if (it.hasitems) {
+    const item: BrowseItem = { media_type: "folder", item_id: id, name, image, path: encodeMedia(ct, id) };
+    if (url) item.uri = encodeMedia("music", url);
+    return item;
+  }
+  return null; // reine Textzeile o. Ä. → überspringen
 }
 
 /**
@@ -367,12 +439,23 @@ export class LmsHaBackend implements Backend {
   private entityIds: string[];
   private handlers: ((event: BackendEvent) => void)[] = [];
   private _signatures = new Map<string, string>();
+  /** Separate Queue-Signatur je Entity → gezieltes `queue-items`-Event nur bei Queue-Änderung. */
+  private _queueSignatures = new Map<string, string>();
   private _wasConnected = false;
   private _origin: string;
   /** Entity, die für Browse (media_player/browse_media) genutzt wird — Library ist serverweit. */
   private _activeEntityId: string | null = null;
   /** Poll-Timer für die volle Queue des aktiven LMS-Players. */
   private _queuePollTimer?: ReturnType<typeof setInterval>;
+  /** Läuft eine rohe Abfrage (App-Browse/Suche), deren Ergebnis im `query_result` erwartet wird?
+   *  query_result ist mit dem Queue-Poll geteilt → Poll wird solange ausgesetzt. */
+  private _rawQueryPending: {
+    entityId: string;
+    sig: string;
+    resolve: (qr: Record<string, unknown>) => void;
+    reject: (e: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
 
   constructor(entityIds: string[], origin?: string) {
     this.entityIds = entityIds;
@@ -392,6 +475,11 @@ export class LmsHaBackend implements Backend {
     this._stopQueuePoll();
     this.handlers = [];
     this._signatures.clear();
+    this._queueSignatures.clear();
+    if (this._rawQueryPending) {
+      clearTimeout(this._rawQueryPending.timer);
+      this._rawQueryPending = null;
+    }
     this._wasConnected = false;
     this._hass = undefined;
     this._activeEntityId = null;
@@ -431,18 +519,48 @@ export class LmsHaBackend implements Backend {
     const first = !this._wasConnected;
     this._markConnected();
 
+    // Rohe Abfrage (App-Browse/Suche): Ergebnis aus query_result auflösen, sobald es sich ändert.
+    let rawResolved: string | null = null;
+    if (this._rawQueryPending) {
+      const pend = this._rawQueryPending;
+      const qr = hass.states[pend.entityId]?.attributes["query_result"] as
+        | Record<string, unknown>
+        | undefined;
+      if (qr && Array.isArray(qr["loop_loop"]) && this._qrSig(qr) !== pend.sig) {
+        this._rawQueryPending = null;
+        clearTimeout(pend.timer);
+        rawResolved = pend.entityId;
+        pend.resolve(qr);
+      }
+    }
+
     let changed = false;
+    const queueChanged: string[] = [];
     for (const entityId of this.entityIds) {
       const sig = entitySignature(hass.states[entityId]);
       if (this._signatures.get(entityId) !== sig) {
         this._signatures.set(entityId, sig);
         changed = true;
       }
+      // Queue-Items separat verfolgen: ändern sich nur, wenn die Playlist wirklich mutiert
+      // (timestamp/cur_index/len). Sonst würde jede Volume-/Position-Änderung den Queue-Tab neu laden.
+      const qsig = queueDiscriminator(hass.states[entityId]?.attributes["query_result"]);
+      if (this._queueSignatures.get(entityId) !== qsig) {
+        this._queueSignatures.set(entityId, qsig);
+        // Wenn dieses query_result gerade ein Suchergebnis war (loop_loop), KEIN queue-items-Event
+        // (sonst überschriebe das Suchergebnis kurz den Queue-Tab); Signatur nur still mitziehen.
+        if (entityId !== rawResolved) queueChanged.push(entityId);
+      }
     }
     // Beim ersten Mal löst _markConnected() bereits das initiale Laden aus (onStateChange).
-    if (changed && !first) {
+    if (first) return;
+    if (changed) {
       this._emit({ kind: "players" });
       this._emit({ kind: "queues" });
+    }
+    // Queue-Tab gezielt aktualisieren, wenn sich die Playlist eines Players geändert hat.
+    for (const entityId of queueChanged) {
+      this._emit({ kind: "queue-items", playerId: nsId(entityId) });
     }
   }
 
@@ -474,6 +592,69 @@ export class LmsHaBackend implements Backend {
   /** Frische volle Queue anstoßen — Ergebnis landet asynchron im Attribut `query_result`. */
   private _requestQueue(entityId: string): void {
     this._sqz(entityId, "call_query", "status", ["0", "999", STATUS_TAGS]);
+  }
+
+  /** Billiger Fingerabdruck eines query_result (Suchergebnis), um „neu" von „alt" zu trennen. */
+  private _qrSig(qr: Record<string, unknown> | undefined): string {
+    if (!qr) return "∅";
+    const loop = Array.isArray(qr["loop_loop"]) ? (qr["loop_loop"] as Record<string, unknown>[]) : null;
+    return `${qr["count"]}|${qr["title"] ?? ""}|${loop ? loop.length : -1}|${loop?.[0]?.["id"] ?? ""}`;
+  }
+
+  /**
+   * Rohe `call_query`-Abfrage, deren Ergebnis im geteilten `query_result`-Attribut landet.
+   * Da der Queue-Poll dasselbe Attribut nutzt, wird er für die Dauer ausgesetzt; das Ergebnis
+   * wird über die nächste `updateHass`-Änderung (anderer Fingerabdruck) aufgelöst.
+   */
+  private _rawQuery(
+    entityId: string,
+    command: string,
+    parameters: unknown[],
+  ): Promise<Record<string, unknown>> {
+    // Nur eine Roh-Abfrage gleichzeitig — eine laufende wird verworfen.
+    if (this._rawQueryPending) {
+      clearTimeout(this._rawQueryPending.timer);
+      this._rawQueryPending.reject(new Error("Abfrage abgebrochen"));
+      this._rawQueryPending = null;
+    }
+    const pollWasActive = !!this._queuePollTimer;
+    this._stopQueuePoll();
+    const before = this._qrSig(
+      this._hass?.states?.[entityId]?.attributes["query_result"] as Record<string, unknown> | undefined,
+    );
+    const resumePoll = () => {
+      const eid = this._activeEntityId;
+      if (pollWasActive && eid && this._queueCapable(eid) && !this._queuePollTimer) {
+        this._requestQueue(eid);
+        this._queuePollTimer = setInterval(() => this._requestQueue(eid), QUEUE_POLL_MS);
+      }
+    };
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this._rawQueryPending?.timer === timer) this._rawQueryPending = null;
+        resumePoll();
+        reject(new Error("Zeitüberschreitung bei der Abfrage."));
+      }, 8000);
+      this._rawQueryPending = {
+        entityId,
+        sig: before,
+        resolve: (qr) => {
+          resumePoll();
+          resolve(qr);
+        },
+        reject: (e) => {
+          resumePoll();
+          reject(e);
+        },
+        timer,
+      };
+      this._sqz(entityId, "call_query", command, parameters).catch((e) => {
+        if (this._rawQueryPending?.timer === timer) this._rawQueryPending = null;
+        clearTimeout(timer);
+        resumePoll();
+        reject(e);
+      });
+    });
   }
 
   // --- Daten ---
@@ -535,6 +716,11 @@ export class LmsHaBackend implements Backend {
     const entityId = this._browseEntityId();
     if (!entityId) return [];
     const m = decodeMedia(path);
+    // App-Inhalte (Spotty u. a.) roh über LMS-RPC browsen — HAs browse_media verwirft
+    // Such-Knoten (type:"search") und want_url. contentType "app-<cmd>".
+    if (m && m.contentType.startsWith("app-")) {
+      return this._rawBrowse(entityId, m.contentType.slice(4), m.contentId);
+    }
     const msg: Record<string, unknown> = { type: "media_player/browse_media", entity_id: entityId };
     if (m) {
       msg.media_content_id = m.contentId;
@@ -544,6 +730,42 @@ export class LmsHaBackend implements Backend {
     return (res?.children ?? [])
       .map((c) => mapBrowseChild(c, this._origin))
       .filter((i): i is BrowseItem => i !== null);
+  }
+
+  /** Suche im App-Kontext: Roh-Browse des Such-Knotens mit `search:<term>`. */
+  async search(searchPath: string, term: string): Promise<BrowseItem[]> {
+    const entityId = this._browseEntityId();
+    const m = decodeMedia(searchPath);
+    if (!entityId || !m || !m.contentType.startsWith("app-")) return [];
+    return this._rawBrowse(entityId, m.contentType.slice(4), m.contentId, term.trim());
+  }
+
+  /** Rohes App-Menü über `<appCmd> items 0 N [item_id:…] [search:…] want_url:1`. */
+  private async _rawBrowse(
+    entityId: string,
+    appCmd: string,
+    itemId: string,
+    searchTerm?: string,
+  ): Promise<BrowseItem[]> {
+    const params: unknown[] = ["items", "0", String(RAW_BROWSE_LIMIT), "want_url:1"];
+    if (itemId) params.push("item_id:" + itemId);
+    if (searchTerm) params.push("search:" + searchTerm);
+    const qr = await this._rawQuery(entityId, appCmd, params);
+    const loop = Array.isArray(qr?.["loop_loop"]) ? (qr["loop_loop"] as LmsRawItem[]) : [];
+    return loop
+      .map((it) => mapRawItem(it, appCmd))
+      .filter((i): i is BrowseItem => i !== null);
+  }
+
+  /**
+   * LMS: Der encodierte `path` eines Ordners ist auch ein gültiges `play_media`-Ziel —
+   * selbst bei `can_play=false` (verifiziert für Spotty-Playlists: HA spielt den Container).
+   * Damit kann F4 die ganze geöffnete Liste abspielen/einreihen.
+   */
+  folderPlayUri(item: BrowseItem): string | undefined {
+    // Ordner: echte Play-URL (z. B. spotify://album:…) bevorzugen, sonst der encodierte Pfad.
+    if (item.media_type === "folder") return item.uri ?? item.path;
+    return item.uri;
   }
 
   // --- Service-Aufrufe (alle über hass) ---
@@ -607,15 +829,21 @@ export class LmsHaBackend implements Backend {
   }
   // media_player.play_media mit media_content_id/-type aus dem (kodierten) Browse-uri.
   // enqueue ∈ play|replace|next|add → 1:1 auf HAs MediaPlayerEnqueue.
-  playMedia(id: string, uri: string, option: PlayMediaOption): Promise<void> {
+  async playMedia(id: string, uri: string, option: PlayMediaOption): Promise<void> {
     const m = decodeMedia(uri);
-    if (!m) return Promise.reject(new Error("Ungültige LMS-Medien-ID."));
-    return this._call("play_media", {
-      entity_id: entityIdOf(id),
+    if (!m) throw new Error("Ungültige LMS-Medien-ID.");
+    const entityId = entityIdOf(id);
+    await this._call("play_media", {
+      entity_id: entityId,
       media_content_id: m.contentId,
       media_content_type: m.contentType,
       enqueue: option,
     });
+    // Wie playIndex/move/delete: sofort frische Queue anstoßen, damit der Queue-Tab nachzieht.
+    // Plus verzögerter Nachschlag — Container (z. B. Spotty-Playlists) füllen die Queue
+    // asynchron, ein einzelner Poll direkt danach sieht oft noch die alte/halbe Liste.
+    this._requestQueue(entityId);
+    setTimeout(() => this._requestQueue(entityId), 1200);
   }
 
   // --- Queue-Editing (squeezebox.call_method playlist …) ---

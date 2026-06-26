@@ -4,6 +4,72 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.12.2] - 2026-06-26
+
+### Fixed
+- **Gray cover tiles in app browse:** cover art now comes from the CDN URL embedded in LMS
+  `/imageproxy/<url>/…` thumbnails (loads directly). Plugin-local glyphs (`plugins/<app>/…`),
+  which need the LMS origin and can't be served from the HA frontend, now fall back to the default
+  media icon instead of a broken gray image.
+
+## [0.12.1] - 2026-06-26
+
+### Added
+- **Search inside LMS plugin apps (e.g. Spotify via Spotty).** Tapping a search entry
+  (`type:"search"`) opens an inline search bar in the Browse header; results (tracks **and**
+  categories like Artists/Albums/Playlists) appear in the normal browse list. Tracks play/enqueue
+  via their stable `spotify://` URL (F2/F4 work unchanged); categories are navigable.
+  - App content (`app-*`) is now browsed via raw LMS RPC (`squeezebox.call_query <app> items …
+    want_url:1`) instead of HA's `browse_media`, which strips search nodes and stream URLs.
+  - New `Backend.search(searchPath, term)`; the LMS backend issues the search at the search node
+    with `search:<term>` and resolves the result from the shared `query_result` attribute (the
+    queue poll is briefly suspended to avoid contention).
+
+## [0.11.6] - 2026-06-26
+
+### Fixed
+- **LMS Queue tab now refreshes live** when the playlist changes (any insert/append/remove, from
+  this card or elsewhere). Root cause: `updateHass` emitted only `players`/`queues` on a state
+  change, never `queue-items`, so the item list only reloaded on initial load / tab switch / page
+  reload. It now tracks a per-entity queue signature (`playlist_timestamp`/`cur_index`/length) and
+  emits a targeted `queue-items` event only when the playlist actually mutates — no reload needed.
+
+## [0.11.5] - 2026-06-26
+
+### Fixed
+- **LMS queue did not refresh after Play/Next/Add** (incl. the new F4 container actions): the LMS
+  `playMedia` now triggers a fresh queue poll right after `play_media` — like `playIndex`/move/
+  delete already did — plus a delayed second poll, since plugin containers (Spotty) populate the
+  queue asynchronously. Previously the Queue tab only updated on the next 5 s poll or a reload.
+
+## [0.11.4] - 2026-06-26
+
+### Added
+- **F4 now also works for LMS plugin-app containers** (e.g. Spotify-via-Spotty playlists).
+  Home Assistant reports these nodes as non-playable `directory` items (`can_play=false`), so
+  they have no nav-type `uri` — yet `media_player.play_media` *does* play them by their encoded
+  browse path (verified). The header Play/Next/Add buttons now appear inside such a container
+  when its loaded children are all playable, and act on the whole list. Pure navigation folders
+  (Spotty "Search"/"Genres", app roots) stay without the buttons.
+  - New optional backend hook `folderPlayUri(item)`: the LMS backend returns a folder's encoded
+    path as a playable target; the Music Assistant backend returns nothing (its folders aren't
+    playable as a unit).
+
+### Fixed
+- Card version is now injected from `package.json` at build time (Vite `define`) instead of a
+  hard-coded constant, so the console banner always reflects the actual build.
+
+## [0.11.0] - 2026-06-26
+
+### Added
+- **Container actions in the Browse header (F4):** when inside a playable container
+  (album / playlist / artist), the header shows the same three buttons as on the cover/row
+  items — **Play now** (replaces the queue), **Play next**, **Add to queue** — acting on the
+  *whole* list. Previously a complete album/playlist could not be enqueued in one step.
+  - Hidden in plain folders (Browse root, New Releases, Genres & Moods) that have no single
+    playable URI, and while loading / on error / for an empty list.
+  - Disabled with a "no player selected" tooltip when no player is chosen.
+
 ## [0.10.1] - 2026-06-25
 
 ### Fixed

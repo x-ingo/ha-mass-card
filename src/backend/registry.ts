@@ -136,6 +136,18 @@ export class BackendRegistry implements Backend {
     return primary?.browse(path) ?? Promise.resolve([]);
   }
 
+  // F4: Play-URI eines Ordner-Containers — an die Quelle des Items (per Pfad-Präfix) routen.
+  folderPlayUri(item: BrowseItem): string | undefined {
+    const backend = isLmsMediaPath(item.path) ? this.lms : this.ma;
+    return backend?.folderPlayUri?.(item);
+  }
+
+  // App-Suche — an die Quelle des Such-Knotens (per Pfad-Präfix) routen.
+  search(searchPath: string, term: string): Promise<BrowseItem[]> {
+    const backend = isLmsMediaPath(searchPath) ? this.lms : this.ma;
+    return backend?.search?.(searchPath, term) ?? Promise.resolve([]);
+  }
+
   // --- Transport / Wiedergabe (per Player-ID geroutet) ---
 
   playPause(id: string): Promise<void> {
