@@ -358,7 +358,8 @@ export function mapHaQueue(st: HassEntityState, origin: string): PlayerQueue {
 /**
  * `query_result.playlist_loop` (aus squeezebox.call_query status) → QueueItem[] + current_index.
  * `queue_item_id` = die 0-basierte Listenposition (= LMS playlist index) — die Card reicht sie
- * für move/delete/index wieder durch. Cover entfällt: die Queue-Liste zeigt keine Bilder.
+ * für move/delete/index wieder durch. Cover nur, wenn `artwork_url` (Tag K) eine browserladbare URL ist
+ * (z. B. Spotify-CDN); lokale Coverart ohne LMS-Origin → Platzhalter-Icon.
  */
 export function parseQueueLoop(
   queryResult: unknown,
@@ -376,6 +377,10 @@ export function parseQueueLoop(
     const artist = row["artist"] as string | undefined;
     const album = row["album"] as string | undefined;
     const dur = row["duration"];
+    const art = rawImageUrl(row["artwork_url"] as string | undefined);
+    const image: MediaItemImage | undefined = art
+      ? { type: "thumb", path: art, provider: "", remotely_accessible: true }
+      : undefined;
     const duration =
       typeof dur === "number" ? dur : typeof dur === "string" ? parseFloat(dur) || null : null;
     return {
@@ -391,8 +396,10 @@ export function parseQueueLoop(
         album: album
           ? { item_id: "", provider: "squeezebox", name: album, media_type: "album" }
           : undefined,
+        image,
         media_type: "track",
       },
+      image,
     };
   });
   const ciRaw = qr?.["playlist_cur_index"];

@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-10-15
+
+### Changed
+- **Lyrion-Material mobile look & behaviour.** Accent-coloured 48 px toolbar (menu → player list,
+  volume button with percentage, round play/pause), 52 px bottom navigation with pill indicator
+  (Durchsuchen / Wiedergabe / Warteschlange), mini-player (progress line + "title • artist")
+  above the navigation on Browse/Queue. Colours follow the HA theme.
+- **Playing:** large rounded cover on a blurred cover background, title / "von artist" /
+  "aus album", "N von M", thin progress bar, filled round play/pause.
+- **Queue:** 70 px rows with cover, title, artist, album and duration; current track highlighted
+  with a play badge (past tracks no longer dimmed); shuffle/repeat in a sub-toolbar; scrolls to the
+  current track on open. LMS queue rows show a cover when `artwork_url` is browser-loadable.
+- **Browse:** bold title bar, 70 px list rows, compact 3–4 column grid; a ⋮ menu (play / play next /
+  add to queue) replaces the hover-only buttons, so it works on touch.
+- **Volume popover:** the speaker icons beside the slider step the volume by −5 / +5.
+
+### Fixed
+- Broken images for HA media sources (Camera, TTS, …): their `/api/brands/…` thumbnails return 403
+  without an HA token; they now map to matching mdi icons, and any image that fails to load falls
+  back to an icon instead of a broken-image glyph.
+- Player menu and volume popover were hidden behind the content on the Playing tab.
+
 ## [0.12.2] - 2026-06-26
 
 ### Fixed

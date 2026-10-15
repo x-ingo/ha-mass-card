@@ -54,6 +54,12 @@ export class HaMassCard extends LitElement {
   @state() private _elapsed = 0;
   @state() private _tab: Tab = "playing";
   @state() private _playerMenuOpen = false;
+  /** Lautstärke-Popover (wie Lyrion-Material: Lautsprecher-Button mit Prozentwert). */
+  @state() private _volOpen = false;
+  /** Browse-Eintrag, dessen Kontextmenü (⋮) offen ist. */
+  @state() private _ctxItem: BrowseItem | null = null;
+  /** Bild-URLs, die nicht geladen werden konnten → Ersatz-Icon statt „kaputtem Bild". */
+  @state() private _brokenImgs = new Set<string>();
   @state() private _browseItems: BrowseItem[] = [];
   @state() private _browseLoading = false;
   @state() private _browseStack: {
@@ -98,6 +104,7 @@ export class HaMassCard extends LitElement {
   private _optimisticPower = new Map<string, boolean>();
   private _browseCache = new Map<string, BrowseItem[]>();
   private _browseGeneration = 0;
+  private _queueScrolled = false;
   /** true, sobald der Nutzer aktiv einen Player gewählt hat → keine Auto-Korrektur mehr. */
   private _userSelected = false;
 
@@ -169,6 +176,8 @@ export class HaMassCard extends LitElement {
   private _onKeyDown = (e: KeyboardEvent): void => {
     if (e.key !== "Escape") return;
     if (this._groupDialogOpen) this._groupDialogOpen = false;
+    else if (this._ctxItem) this._ctxItem = null;
+    else if (this._volOpen) this._volOpen = false;
     else if (this._playerMenuOpen) this._playerMenuOpen = false;
     else return;
     e.stopPropagation();
@@ -183,6 +192,21 @@ export class HaMassCard extends LitElement {
     // Lovelace setzt `hass` bei jeder State-Änderung neu — an die Backends weiterreichen,
     // damit der LMS-Pfad (über `hass`) seinen State neu ableiten kann.
     if (changed.has("hass")) this._backend?.updateHass?.(this.hass);
+    this._scrollQueueToCurrent();
+  }
+
+  /** Queue-Tab: beim Öffnen einmal zum laufenden Titel scrollen (wie Lyrion Material). */
+  private _scrollQueueToCurrent(): void {
+    if (this._effectiveTab !== "queue") {
+      this._queueScrolled = false;
+      return;
+    }
+    if (this._queueScrolled) return;
+    const list = this.renderRoot.querySelector<HTMLElement>(".queue-list");
+    const cur = list?.querySelector<HTMLElement>(".q-item.current");
+    if (!list || !cur) return;
+    this._queueScrolled = true;
+    list.scrollTop = Math.max(0, cur.offsetTop - list.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2);
   }
 
   // --- Client init ---
@@ -480,6 +504,15 @@ export class HaMassCard extends LitElement {
     if (this._backend && player) this._backend.setVolume(player.player_id, vol);
   }
 
+  /** Lautstärke relativ ändern (Symbole neben dem Regler: ±5, praktisch auf dem Handy). */
+  private _stepVolume(delta: number) {
+    const player = this._currentPlayer;
+    if (!this._backend || !player) return;
+    const cur = player.volume_level ?? 0;
+    const next = Math.max(0, Math.min(100, Math.round(cur / 5) * 5 + delta));
+    this._backend.setVolume(player.player_id, next);
+  }
+
   private async _onSelectPlayer(playerId: string) {
     this._userSelected = true; // manuelle Wahl → keine Auto-Korrektur mehr
     this._playerMenuOpen = false;
@@ -655,25 +688,47 @@ export class HaMassCard extends LitElement {
     if (!this._connected && !this._everConnected)
       return html`<ha-card><div class="msg">Verbinde…</div></ha-card>`;
 
+    const tab = this._effectiveTab;
+    const coverUrl =
+      tab === "playing"
+        ? this._imageUrl(
+            this._currentQueue?.current_item?.image ??
+              this._currentQueue?.current_item?.media_item?.image,
+            512,
+          )
+        : null;
     return html`
-      <ha-card class=${this._connected ? "" : "reconnecting"}>
+      <ha-card class="${this._connected ? "" : "reconnecting"} tab-${tab}">
+        ${tab === "playing"
+          ? html`<div class="np-bgnd">
+              ${coverUrl
+                ? html`<div class="np-bgnd-cover" style="background-image:url('${coverUrl}')"></div>`
+                : nothing}
+            </div>`
+          : nothing}
         ${!this._connected
           ? html`<div class="reconnect-bar">
               <ha-icon icon="mdi:lan-disconnect"></ha-icon> Verbindung verloren – neu verbinden…
             </div>`
           : nothing}
         ${this._renderHeader()}
-        <div class="tab-content">
-          ${this._effectiveTab === "playing" ? this._renderPlaying() : nothing}
-          ${this._effectiveTab === "queue" ? this._renderQueue() : nothing}
-          ${this._effectiveTab === "browse" ? this._renderBrowse() : nothing}
+        <div class="tab-content" @click=${this._closePopovers}>
+          ${tab === "playing" ? this._renderPlaying() : nothing}
+          ${tab === "queue" ? this._renderQueue() : nothing}
+          ${tab === "browse" ? this._renderBrowse() : nothing}
         </div>
-        ${this._renderTabBar()}
+        ${tab !== "playing" ? this._renderMiniPlayer() : nothing} ${this._renderTabBar()}
         ${this._toast ? html`<div class="toast">${this._toast}</div>` : nothing}
         ${this._groupDialogOpen ? this._renderGroupDialog() : nothing}
+        ${this._ctxItem ? this._renderContextMenu(this._ctxItem) : nothing}
       </ha-card>
     `;
   }
+
+  private _closePopovers = (): void => {
+    if (this._volOpen) this._volOpen = false;
+    if (this._playerMenuOpen) this._playerMenuOpen = false;
+  };
 
   // --- Header ---
 
@@ -685,23 +740,26 @@ export class HaMassCard extends LitElement {
     const hasMultiple = this._selectable().length > 1;
     const off = !!player && !this._isPlayerOn(player);
     const grouped = this._isGrouped(player);
+    const playing = queue?.state === "playing";
+    const showPlay = this._effectiveTab !== "playing" && !!queue;
+    const toggleMenu = () => {
+      this._volOpen = false;
+      if (hasMultiple) this._playerMenuOpen = !this._playerMenuOpen;
+    };
 
     return html`
-      <div
-        class="header"
-        @click=${(e: Event) => {
-          if (e.target === e.currentTarget) this._playerMenuOpen = false;
-        }}
-      >
+      <div class="header">
         <div class="player-area">
           <button
             class="player-btn ${hasMultiple ? "clickable" : ""}"
             ?disabled=${!hasMultiple}
-            @click=${() => {
-              if (hasMultiple) this._playerMenuOpen = !this._playerMenuOpen;
-            }}
+            @click=${toggleMenu}
           >
-            ${player ? this._renderVisual(this._playerVisual(player), "hdr-type") : nothing}
+            ${hasMultiple
+              ? html`<ha-icon class="menu-icon" icon="mdi:menu"></ha-icon>`
+              : player
+                ? this._renderVisual(this._playerVisual(player), "hdr-type")
+                : nothing}
             <span class="player-name ${off ? "dimmed" : ""}">${name}</span>
             ${grouped
               ? html`<ha-icon
@@ -714,27 +772,97 @@ export class HaMassCard extends LitElement {
                   }}
                 ></ha-icon>`
               : nothing}
-            ${hasMultiple
-              ? html`<ha-icon
-                  class="chevron-icon"
-                  icon="mdi:chevron-${this._playerMenuOpen ? "up" : "down"}"
-                ></ha-icon>`
-              : nothing}
           </button>
           ${this._playerMenuOpen ? this._renderPlayerMenu() : nothing}
         </div>
         ${vol !== null
-          ? html` <div class="vol-area">
-              <ha-icon class="vol-icon" icon="mdi:volume-high"></ha-icon>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                .value=${String(vol)}
-                @change=${this._onVolumeChange}
-              />
+          ? html`<div class="vol-area">
+              <button
+                class="hdr-btn vol-btn"
+                title="Lautstärke"
+                @click=${() => {
+                  this._playerMenuOpen = false;
+                  this._volOpen = !this._volOpen;
+                }}
+              >
+                <ha-icon
+                  icon=${vol === 0 ? "mdi:volume-off" : vol < 40 ? "mdi:volume-medium" : "mdi:volume-high"}
+                ></ha-icon>
+                <span class="vol-pct">${Math.round(vol)}%</span>
+              </button>
+              ${this._volOpen
+                ? html`<div class="vol-pop">
+                    <button class="icon-btn vol-step" title="Leiser (−5)" @click=${() => this._stepVolume(-5)}>
+                      <ha-icon icon="mdi:volume-low"></ha-icon>
+                    </button>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      .value=${String(vol)}
+                      @change=${this._onVolumeChange}
+                    />
+                    <button class="icon-btn vol-step" title="Lauter (+5)" @click=${() => this._stepVolume(5)}>
+                      <ha-icon icon="mdi:volume-high"></ha-icon>
+                    </button>
+                  </div>`
+                : nothing}
             </div>`
           : nothing}
+        ${showPlay
+          ? html`<button
+              class="hdr-btn hdr-play"
+              title=${playing ? "Pause" : "Play"}
+              @click=${this._onPlayPause}
+            >
+              <ha-icon icon=${playing ? "mdi:pause" : "mdi:play"}></ha-icon>
+            </button>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  /** Kleine Leiste über der Navigation: Fortschrittslinie + „Titel • Künstler" (Lyrion Material). */
+  private _renderMiniPlayer() {
+    const item = this._currentQueue?.current_item ?? null;
+    if (!item) return nothing;
+    const duration = item.duration ?? 0;
+    const progress = duration > 0 ? Math.min((this._elapsed / duration) * 100, 100) : 0;
+    const artist = this._artistLine(item);
+    const title = item.media_item?.name ?? item.name ?? "";
+    return html`
+      <div class="mini-player" @click=${() => this._onTabClick("playing")}>
+        <div class="mini-progress"><div class="mini-fill" style="width:${progress}%"></div></div>
+        <div class="mini-text">${title}${artist ? html` • ${artist}` : nothing}</div>
+      </div>
+    `;
+  }
+
+  /** ⋮-Kontextmenü eines Browse-Eintrags: Jetzt spielen / Als Nächstes / Zur Warteschlange. */
+  private _renderContextMenu(item: BrowseItem) {
+    const act = (opt: "play" | "next" | "add") => () => {
+      this._ctxItem = null;
+      this._quickPlay(item, opt);
+    };
+    return html`
+      <div class="dialog-backdrop" @click=${() => (this._ctxItem = null)}>
+        <div class="dialog ctx-menu" role="menu" @click=${(e: Event) => e.stopPropagation()}>
+          <div class="dialog-title">${item.name}</div>
+          <div class="dialog-body">
+            <div class="grp-item" role="menuitem" @click=${act("play")}>
+              <ha-icon class="grp-check" icon="mdi:play"></ha-icon>
+              <span class="grp-name">Jetzt spielen</span>
+            </div>
+            <div class="grp-item" role="menuitem" @click=${act("next")}>
+              <ha-icon class="grp-check" icon="mdi:playlist-play"></ha-icon>
+              <span class="grp-name">Als Nächstes spielen</span>
+            </div>
+            <div class="grp-item" role="menuitem" @click=${act("add")}>
+              <ha-icon class="grp-check" icon="mdi:playlist-plus"></ha-icon>
+              <span class="grp-name">Zur Warteschlange hinzufügen</span>
+            </div>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -858,25 +986,33 @@ export class HaMassCard extends LitElement {
     const imageUrl = this._imageUrl(item?.image ?? item?.media_item?.image, 512);
     const shuffle = queue?.shuffle_enabled ?? false;
     const repeat = queue?.repeat_mode ?? "off";
+    const artist = this._artistLine(item);
+    const album = item?.media_item?.album?.name;
+    const pos =
+      queue && queue.current_index !== null && queue.items > 0
+        ? `${queue.current_index + 1} von ${queue.items}`
+        : "";
 
     return html`
       <div class="playing-view">
         <!-- Cover -->
-        <div class="cover-wrap">
+        <div class="cover-area">
           ${imageUrl
             ? html`<img class="cover" src=${imageUrl} alt="" />`
-            : html`<div class="cover-placeholder"><ha-icon icon="mdi:music-note"></ha-icon></div>`}
+            : html`<div class="cover cover-placeholder"><ha-icon icon="mdi:music-note"></ha-icon></div>`}
         </div>
 
-        <!-- Track info -->
+        <!-- Titel / von Künstler / aus Album -->
         <div class="track-info">
           <div class="track-title">${item?.media_item?.name ?? item?.name ?? "—"}</div>
-          ${this._artistLine(item)
-            ? html`<div class="track-artist">${this._artistLine(item)}</div>`
+          ${artist
+            ? html`<div class="track-sub"><span class="pre">von</span> ${artist}</div>`
             : nothing}
+          ${album ? html`<div class="track-sub"><span class="pre">aus</span> ${album}</div>` : nothing}
         </div>
 
-        <!-- Progress -->
+        <!-- Fortschritt -->
+        <div class="np-pos">${pos}</div>
         <div class="progress-wrap">
           <span class="time">${this._formatTime(this._elapsed)}</span>
           <div class="progress-bar" @click=${(e: MouseEvent) => this._onProgressClick(e, duration)}>
@@ -887,16 +1023,13 @@ export class HaMassCard extends LitElement {
 
         <!-- Transport -->
         <div class="transport">
-          <!-- Shuffle -->
           <button
             class="icon-btn side-btn ${shuffle ? "active" : "dimmed"}"
             @click=${this._onShuffle}
-            title="Shuffle"
+            title="Zufall"
           >
-            <ha-icon icon="mdi:shuffle"></ha-icon>
+            <ha-icon icon=${shuffle ? "mdi:shuffle-variant" : "mdi:shuffle-disabled"}></ha-icon>
           </button>
-
-          <!-- Prev / Play-Pause / Next -->
           <button class="icon-btn skip-btn" @click=${this._onPrevious} title="Zurück">
             <ha-icon icon="mdi:skip-previous"></ha-icon>
           </button>
@@ -905,19 +1038,23 @@ export class HaMassCard extends LitElement {
             @click=${this._onPlayPause}
             title=${playing ? "Pause" : "Play"}
           >
-            <ha-icon icon=${playing ? "mdi:pause-circle" : "mdi:play-circle"}></ha-icon>
+            <ha-icon icon=${playing ? "mdi:pause" : "mdi:play"}></ha-icon>
           </button>
           <button class="icon-btn skip-btn" @click=${this._onNext} title="Weiter">
             <ha-icon icon="mdi:skip-next"></ha-icon>
           </button>
-
-          <!-- Repeat -->
           <button
             class="icon-btn side-btn ${repeat !== "off" ? "active" : "dimmed"}"
             @click=${this._onRepeat}
             title="Wiederholen"
           >
-            <ha-icon icon=${repeat === "one" ? "mdi:repeat-once" : "mdi:repeat"}></ha-icon>
+            <ha-icon
+              icon=${repeat === "one"
+                ? "mdi:repeat-once"
+                : repeat === "all"
+                  ? "mdi:repeat"
+                  : "mdi:repeat-off"}
+            ></ha-icon>
           </button>
         </div>
       </div>
@@ -930,43 +1067,89 @@ export class HaMassCard extends LitElement {
     const queue = this._currentQueue;
     const currentIdx = queue?.current_index ?? null;
     if (!this._queueItems.length) return html`<div class="msg">Warteschlange ist leer.</div>`;
+    const total = this._queueItems.reduce((n, i) => n + (i.duration ?? 0), 0);
+    const shuffle = queue?.shuffle_enabled ?? false;
+    const repeat = queue?.repeat_mode ?? "off";
 
     return html`
       <div class="queue-view">
-        ${this._queueItems.map((item, idx) => {
-          const isCurrent = currentIdx !== null && idx === currentIdx;
-          const isPast = currentIdx !== null && idx < currentIdx;
-          const isUpcoming = currentIdx !== null && idx > currentIdx;
-          const isDragOver = this._dragOverIndex === idx && this._dragIndex !== null;
-          return html`
-            <div
-              class="q-item ${isCurrent ? "current" : ""} ${isPast ? "past" : ""} ${isDragOver
-                ? "drag-over"
-                : ""}"
-              draggable=${isUpcoming ? "true" : "false"}
-              @click=${() => this._onQueueItemClick(idx)}
-              @dragstart=${(e: DragEvent) => this._onQueueDragStart(e, idx)}
-              @dragover=${(e: DragEvent) => this._onQueueDragOver(e, idx)}
-              @drop=${(e: DragEvent) => this._onQueueDrop(e, idx)}
-              @dragend=${() => this._onQueueDragEnd()}
-            >
-              ${isCurrent
-                ? html`<ha-icon class="q-play-icn" icon="mdi:play"></ha-icon>`
-                : html`<span class="q-num">${idx + 1}</span>`}
-              <span class="q-name">${item.name}</span>
-              <span class="q-dur">${item.duration ? this._formatTime(item.duration) : ""}</span>
-              ${isUpcoming
-                ? html`<button
-                    class="q-remove"
-                    title="Aus Warteschlange entfernen"
-                    @click=${(e: Event) => this._onRemoveQueueItem(e, item)}
-                  >
-                    <ha-icon icon="mdi:close"></ha-icon>
-                  </button>`
-                : nothing}
-            </div>
-          `;
-        })}
+        <div class="sub-toolbar">
+          <div class="sub-info">
+            <div>${this._queueItems.length} Titel</div>
+            <div class="sub-info-2">${total ? this._formatTime(total) : ""}</div>
+          </div>
+          <span class="browse-spacer"></span>
+          <button
+            class="icon-btn ${shuffle ? "" : "off"}"
+            title="Zufall"
+            @click=${this._onShuffle}
+          >
+            <ha-icon icon=${shuffle ? "mdi:shuffle-variant" : "mdi:shuffle-disabled"}></ha-icon>
+          </button>
+          <button
+            class="icon-btn ${repeat === "off" ? "off" : ""}"
+            title="Wiederholen"
+            @click=${this._onRepeat}
+          >
+            <ha-icon
+              icon=${repeat === "one"
+                ? "mdi:repeat-once"
+                : repeat === "all"
+                  ? "mdi:repeat"
+                  : "mdi:repeat-off"}
+            ></ha-icon>
+          </button>
+        </div>
+        <div class="queue-list">
+          ${this._queueItems.map((item, idx) => {
+            const isCurrent = currentIdx !== null && idx === currentIdx;
+            const isUpcoming = currentIdx !== null && idx > currentIdx;
+            const isDragOver = this._dragOverIndex === idx && this._dragIndex !== null;
+            const cover = this._imageUrl(item.image ?? item.media_item?.image);
+            const artist = this._artistLine(item);
+            const album = item.media_item?.album?.name;
+            return html`
+              <div
+                class="q-item ${isCurrent ? "current" : ""} ${isDragOver ? "drag-over" : ""}"
+                draggable=${isUpcoming ? "true" : "false"}
+                @click=${() => this._onQueueItemClick(idx)}
+                @dragstart=${(e: DragEvent) => this._onQueueDragStart(e, idx)}
+                @dragover=${(e: DragEvent) => this._onQueueDragOver(e, idx)}
+                @drop=${(e: DragEvent) => this._onQueueDrop(e, idx)}
+                @dragend=${() => this._onQueueDragEnd()}
+              >
+                <div class="q-art">
+                  ${cover && !this._brokenImgs.has(cover)
+                    ? html`<img
+                        src=${cover}
+                        alt=""
+                        loading="lazy"
+                        @error=${() => this._markBroken(cover)}
+                      />`
+                    : html`<ha-icon icon="mdi:music-note"></ha-icon>`}
+                  ${isCurrent
+                    ? html`<ha-icon class="q-play-icn" icon="mdi:play-circle"></ha-icon>`
+                    : nothing}
+                </div>
+                <div class="q-info">
+                  <div class="q-name">${item.name}</div>
+                  ${artist ? html`<div class="q-sub">${artist}</div>` : nothing}
+                  ${album ? html`<div class="q-sub">${album}</div>` : nothing}
+                </div>
+                <span class="q-dur">${item.duration ? this._formatTime(item.duration) : ""}</span>
+                ${isUpcoming
+                  ? html`<button
+                      class="q-remove"
+                      title="Aus Warteschlange entfernen"
+                      @click=${(e: Event) => this._onRemoveQueueItem(e, item)}
+                    >
+                      <ha-icon icon="mdi:close"></ha-icon>
+                    </button>`
+                  : html`<span class="q-remove-ph"></span>`}
+              </div>
+            `;
+          })}
+        </div>
       </div>
     `;
   }
@@ -1301,40 +1484,18 @@ export class HaMassCard extends LitElement {
           return html`
             <div class="grid-tile" @click=${() => this._onBrowseItem(item)}>
               <div class="grid-art">
-                ${this._renderVisual(visual, "grid-art-vis")}
+                ${this._renderVisual(visual, "grid-art-vis", this._mediaTypeIcon(item.media_type))}
                 ${item.uri
-                  ? html` <div class="grid-actions">
-                      <button
-                        class="bact"
-                        title="Jetzt spielen"
-                        @click=${(e: Event) => {
-                          stop(e);
-                          this._quickPlay(item, "play");
-                        }}
-                      >
-                        <ha-icon icon="mdi:play"></ha-icon>
-                      </button>
-                      <button
-                        class="bact"
-                        title="Als Nächstes"
-                        @click=${(e: Event) => {
-                          stop(e);
-                          this._quickPlay(item, "next");
-                        }}
-                      >
-                        <ha-icon icon="mdi:playlist-play"></ha-icon>
-                      </button>
-                      <button
-                        class="bact"
-                        title="Zur Warteschlange"
-                        @click=${(e: Event) => {
-                          stop(e);
-                          this._quickPlay(item, "add");
-                        }}
-                      >
-                        <ha-icon icon="mdi:playlist-plus"></ha-icon>
-                      </button>
-                    </div>`
+                  ? html`<button
+                      class="grid-more"
+                      title="Aktionen"
+                      @click=${(e: Event) => {
+                        stop(e);
+                        this._ctxItem = item;
+                      }}
+                    >
+                      <ha-icon icon="mdi:dots-vertical"></ha-icon>
+                    </button>`
                   : nothing}
               </div>
               <div class="grid-name">${name}</div>
@@ -1366,48 +1527,24 @@ export class HaMassCard extends LitElement {
 
     return html`
       <div class="browse-item" @click=${() => this._onBrowseItem(item)}>
-        <div class="browse-item-art">${this._renderVisual(visual, "browse-art-vis")}</div>
+        <div class="browse-item-art">${this._renderVisual(visual, "browse-art-vis", this._mediaTypeIcon(item.media_type))}</div>
         <div class="browse-item-info">
           <span class="browse-item-name">${name}</span>
           ${subtitle ? html`<span class="browse-item-sub">${subtitle}</span>` : nothing}
         </div>
 
-        <!-- Hover-Aktionen (wie LMS-Material): play / next / add -->
+        <!-- ⋮-Menü (wie LMS-Material): Jetzt spielen / Als Nächstes / Zur Warteschlange -->
         ${item.uri
-          ? html`
-              <div class="browse-item-actions">
-                <button
-                  class="bact"
-                  title="Jetzt spielen"
-                  @click=${(e: Event) => {
-                    stop(e);
-                    this._quickPlay(item, "play");
-                  }}
-                >
-                  <ha-icon icon="mdi:play"></ha-icon>
-                </button>
-                <button
-                  class="bact"
-                  title="Als Nächstes"
-                  @click=${(e: Event) => {
-                    stop(e);
-                    this._quickPlay(item, "next");
-                  }}
-                >
-                  <ha-icon icon="mdi:playlist-play"></ha-icon>
-                </button>
-                <button
-                  class="bact"
-                  title="Zur Warteschlange"
-                  @click=${(e: Event) => {
-                    stop(e);
-                    this._quickPlay(item, "add");
-                  }}
-                >
-                  <ha-icon icon="mdi:playlist-plus"></ha-icon>
-                </button>
-              </div>
-            `
+          ? html`<button
+              class="icon-btn item-more"
+              title="Aktionen"
+              @click=${(e: Event) => {
+                stop(e);
+                this._ctxItem = item;
+              }}
+            >
+              <ha-icon icon="mdi:dots-vertical"></ha-icon>
+            </button>`
           : nothing}
         ${isFolder || (isNav && !item.uri)
           ? html`<ha-icon class="browse-chevron" icon="mdi:chevron-right"></ha-icon>`
@@ -1485,12 +1622,51 @@ export class HaMassCard extends LitElement {
     return { kind: "mdi", icon: this._mediaTypeIcon(item.media_type) };
   }
 
-  private _renderVisual(v: Visual, cls: string) {
+  private _renderVisual(v: Visual, cls: string, fallbackIcon = "mdi:music") {
     // E6: unsafeSVG rendert das Provider-Logo-SVG inline. Quelle ist ausschließlich der
     // eigene, vertrauenswürdige MA-Server (providers/manifests) — bewusste Entscheidung.
     if (v.kind === "svg") return html`<span class="${cls} vis-svg">${unsafeSVG(v.svg)}</span>`;
-    if (v.kind === "img") return html`<img class="${cls}" src=${v.url} alt="" />`;
+    if (v.kind === "img") {
+      // Nicht ladbare Bilder (z. B. HA-Brands-URLs ohne Auth → 403) → Ersatz-Icon.
+      const icon = HaMassCard._brandIcon(v.url);
+      if (icon || this._brokenImgs.has(v.url))
+        return html`<ha-icon class="${cls}" icon=${icon ?? fallbackIcon}></ha-icon>`;
+      return html`<img
+        class="${cls}"
+        src=${v.url}
+        alt=""
+        loading="lazy"
+        @error=${() => this._markBroken(v.url)}
+      />`;
+    }
     return html`<ha-icon class="${cls}" icon=${v.icon}></ha-icon>`;
+  }
+
+  private _markBroken(url: string): void {
+    if (this._brokenImgs.has(url)) return;
+    this._brokenImgs = new Set(this._brokenImgs).add(url);
+  }
+
+  /**
+   * `/api/brands/integration/<domain>/…` (HA-Medienquellen wie Camera, TTS) ist ohne HA-Auth-Token
+   * nicht ladbar (403) → direkt ein passendes mdi-Icon verwenden statt ein kaputtes Bild zu zeigen.
+   */
+  private static _brandIcon(url: string): string | null {
+    const m = /\/api\/brands\/integration\/([^/]+)\//.exec(url);
+    if (!m) return null;
+    return (
+      {
+        camera: "mdi:video",
+        image: "mdi:image",
+        image_upload: "mdi:image-plus",
+        media_source: "mdi:folder-multiple-image",
+        tts: "mdi:speaker-message",
+        ai_task: "mdi:creation",
+        spotify: "mdi:spotify",
+        radio_browser: "mdi:radio",
+        dlna_dms: "mdi:server-network",
+      }[m[1]] ?? "mdi:puzzle"
+    );
   }
 
   private _smartLayout(): BrowseLayout {
@@ -1523,11 +1699,11 @@ export class HaMassCard extends LitElement {
 
   private _renderTabBar() {
     const tabs: { id: Tab; label: string; icon: string }[] = [
-      { id: "browse", label: "Browse", icon: "mdi:music-box-multiple" },
-      { id: "playing", label: "Playing", icon: "mdi:music-note" },
+      { id: "browse", label: "Durchsuchen", icon: "mdi:music-box-multiple" },
+      { id: "playing", label: "Wiedergabe", icon: "mdi:music-note" },
       // Queue-Tab nur, wenn der gewählte Player eine volle Warteschlange hat (Degradations-UX).
       ...(this._queueAvailable
-        ? [{ id: "queue" as Tab, label: "Queue", icon: "mdi:playlist-music" }]
+        ? [{ id: "queue" as Tab, label: "Warteschlange", icon: "mdi:playlist-music" }]
         : []),
     ];
     return html`
@@ -1539,9 +1715,8 @@ export class HaMassCard extends LitElement {
               class="tab-btn ${isActive ? "active-nav" : "inactive-nav"}"
               @click=${() => this._onTabClick(t.id)}
             >
-              ${isActive ? html`<div class="pill"></div>` : nothing}
-              <ha-icon icon=${t.icon}></ha-icon>
-              <span>${t.label}</span>
+              <span class="pill"><ha-icon icon=${t.icon}></ha-icon></span>
+              <span class="tab-label">${t.label}</span>
             </button>
           `;
         })}

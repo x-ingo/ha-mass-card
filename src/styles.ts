@@ -9,6 +9,8 @@ export const cardStyles = css`
     --bg: var(--card-background-color, #fff);
     --divider: var(--divider-color, rgba(0, 0, 0, 0.12));
     --hover: var(--secondary-background-color, rgba(0, 0, 0, 0.04));
+    --on-accent: var(--text-primary-color, #fff);
+    --line: color-mix(in srgb, var(--text) 10%, transparent);
   }
 
   ha-card {
@@ -53,15 +55,22 @@ export const cardStyles = css`
     transition: opacity 0.2s;
   }
 
-  /* ── Header ── */
+  /* ── Header (Lyrion-Material-Toolbar, 48 px, Akzentfarbe) ── */
   .header {
     display: flex;
     align-items: center;
-    padding: 0 12px 0 6px;
-    gap: 8px;
-    border-bottom: 1px solid var(--divider);
-    min-height: 42px;
+    padding: 0 8px 0 6px;
+    gap: 4px;
+    height: 48px;
+    flex-shrink: 0;
     position: relative;
+    z-index: 5;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  ha-card.tab-playing .header {
+    background: transparent;
+    color: var(--text);
   }
 
   .player-area {
@@ -69,35 +78,34 @@ export const cardStyles = css`
     min-width: 0;
     position: relative;
   }
-
   .player-btn {
     background: none;
     border: none;
-    padding: 6px 8px;
+    color: inherit;
+    padding: 0 8px 0 4px;
+    height: 44px;
     border-radius: 6px;
     cursor: default;
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 10px;
     max-width: 100%;
   }
   .player-btn.clickable {
     cursor: pointer;
   }
-  .player-btn.clickable:hover {
-    background: var(--hover);
+  .menu-icon {
+    --mdc-icon-size: 24px;
+    flex-shrink: 0;
+    margin: 0 4px;
   }
-
   .player-name {
-    font-size: 13px;
-    color: var(--text-sec);
+    font-size: 17px;
+    font-weight: 500;
+    color: inherit;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .chevron-icon {
-    --mdc-icon-size: 16px;
-    color: var(--text-sec);
   }
 
   .player-menu {
@@ -105,16 +113,17 @@ export const cardStyles = css`
     top: calc(100% + 2px);
     left: 0;
     background: var(--bg);
+    color: var(--text);
     border: 1px solid var(--divider);
     border-radius: 8px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
     z-index: 100;
-    min-width: 180px;
+    min-width: 220px;
     overflow: hidden;
   }
   .player-menu-item {
     padding: 10px 16px;
-    font-size: 13px;
+    font-size: 14px;
     cursor: pointer;
     color: var(--text);
   }
@@ -127,17 +136,72 @@ export const cardStyles = css`
   }
 
   .vol-area {
-    display: flex;
-    align-items: center;
-    gap: 4px;
+    position: relative;
     flex-shrink: 0;
   }
-  .vol-icon {
-    --mdc-icon-size: 18px;
-    color: var(--text-sec);
+  .hdr-btn {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
   }
-  .vol-area input[type="range"] {
-    width: 80px;
+  .hdr-btn ha-icon {
+    --mdc-icon-size: 24px;
+  }
+  .vol-btn {
+    gap: 0;
+  }
+  .vol-pct {
+    font-size: 9px;
+    line-height: 9px;
+    opacity: 0.8;
+  }
+  .hdr-play {
+    background: var(--on-accent);
+    color: var(--accent);
+    width: 30px;
+    height: 30px;
+    margin-left: 4px;
+  }
+  .hdr-play ha-icon {
+    --mdc-icon-size: 20px;
+  }
+  .vol-pop {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: -4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    width: 220px;
+    box-sizing: border-box;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--divider);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+    z-index: 100;
+  }
+  .vol-pop ha-icon {
+    --mdc-icon-size: 22px;
+  }
+  .vol-step {
+    flex-shrink: 0;
+    padding: 6px;
+    color: var(--text);
+  }
+  .vol-pop input[type="range"] {
+    flex: 1;
+    min-width: 0;
     accent-color: var(--accent);
     cursor: pointer;
   }
@@ -145,36 +209,67 @@ export const cardStyles = css`
   /* ── Tab content ── */
   .tab-content {
     flex: 1;
+    min-height: 0;
     overflow: hidden;
+    position: relative;
   }
 
-  /* ── Playing view ── */
+  /* ── Playing view (Lyrion Material np-page) ── */
+  .np-bgnd {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .np-bgnd-cover {
+    position: absolute;
+    inset: -40px;
+    background-size: cover;
+    background-position: center;
+    filter: blur(28px) saturate(1.2);
+    opacity: 0.5;
+  }
+  ha-card.tab-playing .tab-content,
+  ha-card.tab-playing .tab-bar {
+    position: relative;
+    z-index: 1;
+  }
+  /* Header mit Popovers (Player-Menü, Lautstärke) muss über dem Inhalt liegen. */
+  ha-card.tab-playing .header {
+    z-index: 10;
+  }
   .playing-view {
     height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    padding: 12px 16px;
-    gap: 10px;
+    padding: 4px 16px 0;
+    gap: 6px;
     box-sizing: border-box;
   }
-
-  .cover-wrap {
-    flex-shrink: 0;
+  .cover-area {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .cover {
-    width: 190px;
-    height: 190px;
-    border-radius: 8px;
+    max-width: 100%;
+    max-height: 100%;
+    aspect-ratio: 1 / 1;
+    height: 100%;
+    width: auto;
+    border-radius: 14px;
     object-fit: cover;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--bg) 85%, transparent),
+      0 4px 18px rgba(0, 0, 0, 0.25);
     display: block;
   }
   .cover-placeholder {
-    width: 190px;
-    height: 190px;
-    border-radius: 8px;
     background: var(--hover);
     display: flex;
     align-items: center;
@@ -187,46 +282,68 @@ export const cardStyles = css`
 
   .track-info {
     width: 100%;
-    max-width: 300px;
     text-align: center;
+    flex-shrink: 0;
+    min-width: 0;
   }
   .track-title {
-    font-size: 15px;
-    font-weight: 600;
+    font-size: 22px;
+    font-weight: 500;
+    line-height: 28px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text);
   }
+  .track-sub {
+    font-size: 15px;
+    line-height: 22px;
+    color: color-mix(in srgb, var(--text) 75%, transparent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .track-sub .pre {
+    font-size: 12px;
+    opacity: 0.8;
+  }
 
+  .np-pos {
+    font-size: 12px;
+    line-height: 14px;
+    min-height: 14px;
+    color: var(--text);
+    flex-shrink: 0;
+  }
   .progress-wrap {
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 100%;
-    max-width: 300px;
+    width: calc(100% + 16px);
+    flex-shrink: 0;
   }
   .time {
-    font-size: 11px;
-    color: var(--text-sec);
+    font-size: 13px;
+    color: var(--text);
     flex-shrink: 0;
-    min-width: 30px;
+    min-width: 28px;
   }
   .time-r {
     text-align: right;
   }
   .progress-bar {
     flex: 1;
-    height: 4px;
+    height: 3px;
     border-radius: 2px;
-    background: var(--divider);
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
     cursor: pointer;
-    overflow: visible;
     position: relative;
   }
-  .progress-bar:hover {
-    height: 6px;
-    margin-block: -1px;
+  .progress-bar::before {
+    /* größere Trefferfläche für Touch */
+    content: "";
+    position: absolute;
+    inset: -12px 0;
   }
   .progress-fill {
     height: 100%;
@@ -235,11 +352,15 @@ export const cardStyles = css`
     transition: width 0.5s linear;
   }
 
-  /* Transport — flat icon buttons like LMS Material np-std-button */
+  /* Transport — flache Icon-Buttons, großer runder Play/Pause (np-std-button) */
   .transport {
     display: flex;
     align-items: center;
-    gap: 4px;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0 8px 6px;
+    box-sizing: border-box;
+    flex-shrink: 0;
   }
   .icon-btn {
     background: none;
@@ -247,7 +368,7 @@ export const cardStyles = css`
     cursor: pointer;
     padding: 6px;
     border-radius: 50%;
-    color: var(--text);
+    color: inherit;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -256,75 +377,163 @@ export const cardStyles = css`
   .icon-btn:hover {
     background: var(--hover);
   }
-
   .skip-btn ha-icon {
-    --mdc-icon-size: 36px;
-  }
-  .play-btn ha-icon {
-    --mdc-icon-size: 52px;
+    --mdc-icon-size: 32px;
   }
   .side-btn ha-icon {
-    --mdc-icon-size: 22px;
+    --mdc-icon-size: 24px;
   }
-
-  .side-btn {
-    margin: 0 4px;
+  .play-btn {
+    background: var(--text);
+    color: var(--bg);
+    width: 44px;
+    height: 44px;
+    padding: 0;
   }
-  .side-btn.active {
-    color: var(--accent);
+  .play-btn:hover {
+    background: color-mix(in srgb, var(--text) 85%, transparent);
+  }
+  .play-btn ha-icon {
+    --mdc-icon-size: 30px;
   }
   .side-btn.dimmed {
     opacity: 0.4;
   }
 
-  /* ── Queue view ── */
+  /* ── Queue view (Lyrion Material: 70-px-Zeilen mit Cover) ── */
   .queue-view {
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sub-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 48px;
+    padding: 0 8px 0 10px;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+    font-size: 14px;
+    color: var(--text);
+  }
+  .sub-info {
+    line-height: 18px;
+  }
+  .sub-info-2 {
+    font-size: 13px;
+    opacity: 0.75;
+  }
+  .sub-toolbar .icon-btn.off {
+    opacity: 0.45;
+  }
+  .queue-list {
+    flex: 1;
     overflow-y: auto;
-    padding: 2px 0;
   }
   .q-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 7px 14px;
+    gap: 6px;
+    height: 70px;
+    box-sizing: border-box;
+    padding: 0 6px 0 10px;
     cursor: pointer;
-    font-size: 13px;
     color: var(--text);
+    border-bottom: 1px solid var(--line);
+    position: relative;
   }
   .q-item:hover {
     background: var(--hover);
   }
   .q-item.current {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    font-weight: 600;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
-  .q-item.past {
-    opacity: 0.38;
+  .q-item.current .q-name {
+    font-weight: 700;
   }
-  .q-num {
-    width: 24px;
-    text-align: right;
-    font-size: 11px;
-    color: var(--text-sec);
+  .q-item[draggable="true"] {
+    cursor: grab;
+  }
+  .q-item.drag-over {
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .q-art {
+    position: relative;
+    width: 56px;
+    height: 56px;
     flex-shrink: 0;
+    border-radius: 4px;
+    background: var(--hover);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .q-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 4px;
+  }
+  .q-art > ha-icon:not(.q-play-icn) {
+    --mdc-icon-size: 28px;
+    color: var(--text-sec);
   }
   .q-play-icn {
-    --mdc-icon-size: 14px;
+    --mdc-icon-size: 20px;
+    position: absolute;
+    top: 2px;
+    right: 2px;
     color: var(--accent);
-    flex-shrink: 0;
-    width: 24px;
+    background: var(--bg);
+    border-radius: 50%;
+  }
+  .q-info {
+    flex: 1;
+    min-width: 0;
+    line-height: 19px;
   }
   .q-name {
-    flex: 1;
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .q-sub {
+    font-size: 13px;
+    opacity: 0.7;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .q-dur {
-    font-size: 11px;
-    color: var(--text-sec);
+    font-size: 13px;
     flex-shrink: 0;
+  }
+  .q-remove,
+  .q-remove-ph {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+  }
+  .q-remove {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    border-radius: 50%;
+    color: var(--text-sec);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .q-remove:hover {
+    color: var(--error-color, #f44336);
+    background: var(--hover);
+  }
+  .q-remove ha-icon {
+    --mdc-icon-size: 18px;
   }
 
   /* ── Browse ── */
@@ -337,22 +546,23 @@ export const cardStyles = css`
   .browse-header {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--divider);
-    min-height: 40px;
+    gap: 2px;
+    padding: 0 8px 0 10px;
+    border-bottom: 1px solid var(--line);
+    min-height: 48px;
     flex-shrink: 0;
   }
   .back-btn ha-icon {
-    --mdc-icon-size: 20px;
+    --mdc-icon-size: 24px;
   }
   .browse-title {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-sec);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    padding: 0 4px;
   }
   .browse-list {
     flex: 1;
@@ -361,18 +571,21 @@ export const cardStyles = css`
   .browse-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 7px 14px;
+    gap: 6px;
+    height: 70px;
+    box-sizing: border-box;
+    padding: 0 6px 0 10px;
     cursor: pointer;
-    font-size: 13px;
+    font-size: 15px;
     color: var(--text);
+    border-bottom: 1px solid var(--line);
   }
   .browse-item:hover {
     background: var(--hover);
   }
   .browse-item-art {
-    width: 40px;
-    height: 40px;
+    width: 56px;
+    height: 56px;
     border-radius: 4px;
     background: var(--hover);
     display: flex;
@@ -387,7 +600,7 @@ export const cardStyles = css`
     object-fit: cover;
   }
   .browse-item-art ha-icon {
-    --mdc-icon-size: 22px;
+    --mdc-icon-size: 28px;
     color: var(--text-sec);
   }
   .browse-item-info {
@@ -403,8 +616,8 @@ export const cardStyles = css`
     white-space: nowrap;
   }
   .browse-item-sub {
-    font-size: 11px;
-    color: var(--text-sec);
+    font-size: 13px;
+    opacity: 0.7;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -416,6 +629,13 @@ export const cardStyles = css`
   }
 
   /* ── Hover-Aktions-Buttons (LMS-Material-Style) ── */
+  .item-more {
+    color: var(--text-sec);
+    flex-shrink: 0;
+  }
+  .item-more ha-icon {
+    --mdc-icon-size: 22px;
+  }
   .browse-item-actions {
     display: flex;
     align-items: center;
@@ -482,7 +702,7 @@ export const cardStyles = css`
   /* ── Toast ── */
   .toast {
     position: absolute;
-    bottom: 60px;
+    bottom: 70px;
     left: 50%;
     transform: translateX(-50%);
     background: rgba(0, 0, 0, 0.82);
@@ -506,57 +726,91 @@ export const cardStyles = css`
     }
   }
 
-  /* ── Tab bar — LMS Material style ── */
+  /* ── Mini-Player (Fortschrittslinie + Titel • Künstler) ── */
+  .mini-player {
+    flex-shrink: 0;
+    cursor: pointer;
+    background: color-mix(in srgb, var(--text) 6%, var(--bg));
+    color: var(--text);
+  }
+  .mini-progress {
+    height: 3px;
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  .mini-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.5s linear;
+  }
+  .mini-text {
+    font-size: 13px;
+    line-height: 20px;
+    text-align: center;
+    padding: 0 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.8;
+  }
+
+  /* ── Bottom-Navigation (52 px, Akzentfarbe, aktiver Tab als Pille) ── */
   .tab-bar {
     display: flex;
-    border-top: 1px solid var(--divider);
-    background: var(--bg);
+    height: 52px;
+    background: var(--accent);
+    color: var(--on-accent);
     flex-shrink: 0;
+  }
+  ha-card.tab-playing .tab-bar {
+    background: transparent;
+    color: var(--text);
   }
   .tab-btn {
     flex: 1;
     background: none;
     border: none;
+    color: inherit;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 6px 4px 8px;
-    gap: 2px;
-    position: relative;
-    color: var(--text-sec);
-    transition: color 0.15s;
-    overflow: hidden;
-  }
-  .tab-btn.active-nav {
-    color: var(--accent);
+    justify-content: center;
+    padding: 0 4px;
+    gap: 1px;
+    min-width: 0;
   }
   .tab-btn.inactive-nav {
-    opacity: 0.5;
+    opacity: 0.6;
   }
   .tab-btn.inactive-nav:hover {
-    opacity: 0.8;
-    color: var(--text);
+    opacity: 0.85;
   }
-  .tab-btn ha-icon {
-    --mdc-icon-size: 22px;
-  }
-  .tab-btn span {
-    font-size: 10px;
-    font-weight: 500;
-    letter-spacing: 0.3px;
-    text-transform: uppercase;
-  }
-
-  /* Pill indicator above active tab (LMS-Material style) */
   .pill {
-    position: absolute;
-    top: 0;
-    left: 28%;
-    right: 28%;
-    height: 3px;
-    border-radius: 0 0 3px 3px;
-    background: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 24px;
+    border-radius: 12px;
+    transition: background 0.15s;
+  }
+  .pill ha-icon {
+    --mdc-icon-size: 20px;
+  }
+  .tab-btn.active-nav .pill {
+    background: color-mix(in srgb, currentColor 22%, transparent);
+  }
+  .tab-label {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab-btn.active-nav .tab-label {
+    font-weight: 700;
   }
 
   /* ── Header: dimmed name + sync icon ── */
@@ -565,7 +819,7 @@ export const cardStyles = css`
   }
   .link-icon {
     --mdc-icon-size: 16px;
-    color: var(--accent);
+    color: inherit;
     margin-left: 2px;
     cursor: pointer;
   }
@@ -643,50 +897,6 @@ export const cardStyles = css`
   }
   .pm-action-icon.dimmed {
     opacity: 0.5;
-  }
-
-  /* ── Track artist line ── */
-  .track-artist {
-    font-size: 12px;
-    color: var(--text-sec);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    margin-top: 2px;
-  }
-
-  /* ── Queue: remove button + drag ── */
-  .q-item {
-    position: relative;
-  }
-  .q-item[draggable="true"] {
-    cursor: grab;
-  }
-  .q-item.drag-over {
-    box-shadow: inset 0 2px 0 var(--accent);
-  }
-  .q-remove {
-    background: none;
-    border: none;
-    cursor: pointer;
-    padding: 3px;
-    border-radius: 50%;
-    color: var(--text-sec);
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    opacity: 0;
-    transition: opacity 0.12s;
-  }
-  .q-item:hover .q-remove {
-    opacity: 1;
-  }
-  .q-remove:hover {
-    color: var(--error-color, #f44336);
-    background: var(--hover);
-  }
-  .q-remove ha-icon {
-    --mdc-icon-size: 16px;
   }
 
   /* ── Dialog (Gruppieren) ── */
@@ -828,7 +1038,7 @@ export const cardStyles = css`
     flex-shrink: 0;
     width: 18px;
     height: 18px;
-    color: var(--text);
+    color: inherit;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -876,9 +1086,9 @@ export const cardStyles = css`
     flex: 1;
     overflow-y: auto;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-    gap: 12px;
-    padding: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 6px 8px;
+    padding: 6px 8px;
     align-content: start;
   }
   .grid-tile {
@@ -889,7 +1099,7 @@ export const cardStyles = css`
     position: relative;
     width: 100%;
     aspect-ratio: 1 / 1;
-    border-radius: 8px;
+    border-radius: 4px;
     overflow: hidden;
     background: var(--hover);
     display: flex;
@@ -911,8 +1121,8 @@ export const cardStyles = css`
     color: var(--text);
   }
   .grid-name {
-    margin-top: 6px;
-    font-size: 12px;
+    margin-top: 4px;
+    font-size: 14px;
     color: var(--text);
     text-align: center;
     overflow: hidden;
@@ -920,31 +1130,30 @@ export const cardStyles = css`
     white-space: nowrap;
   }
   .grid-sub {
-    font-size: 10px;
-    color: var(--text-sec);
+    font-size: 12px;
+    opacity: 0.7;
     text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .grid-actions {
+  .grid-more {
     position: absolute;
-    inset: 0;
+    right: 4px;
+    bottom: 4px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    background: rgba(0, 0, 0, 0.45);
-    opacity: 0;
-    transition: opacity 0.12s;
-  }
-  .grid-tile:hover .grid-actions {
-    opacity: 1;
-  }
-  .grid-actions .bact {
     color: #fff;
+    background: rgba(0, 0, 0, 0.5);
   }
-  .grid-actions .bact:hover {
-    background: rgba(255, 255, 255, 0.18);
+  .grid-more ha-icon {
+    --mdc-icon-size: 20px;
   }
 `;

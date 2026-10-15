@@ -1,6 +1,6 @@
 {
   "name": "ha-mass-card",
-  "version": "0.12.2",
+  "version": "0.13.0",
   "description": "Home Assistant Lovelace card for Music Assistant — Now Playing, Queue & Browse",
   "keywords": ["home-assistant", "lovelace", "music-assistant", "hacs"],
   "homepage": "https://github.com/x-ingo/ha-mass-card",
