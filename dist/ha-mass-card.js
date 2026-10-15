@@ -660,7 +660,6 @@ const ct = ot(le), ht = Le`
     --bg: var(--card-background-color, #fff);
     --divider: var(--divider-color, rgba(0, 0, 0, 0.12));
     --hover: var(--secondary-background-color, rgba(0, 0, 0, 0.04));
-    --on-accent: var(--text-primary-color, #fff);
     --line: color-mix(in srgb, var(--text) 10%, transparent);
   }
 
@@ -716,10 +715,6 @@ const ct = ot(le), ht = Le`
     flex-shrink: 0;
     position: relative;
     z-index: 5;
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  ha-card.tab-playing .header {
     background: transparent;
     color: var(--text);
   }
@@ -816,8 +811,8 @@ const ct = ot(le), ht = Le`
     opacity: 0.8;
   }
   .hdr-play {
-    background: var(--on-accent);
-    color: var(--accent);
+    background: var(--text);
+    color: var(--bg);
     width: 30px;
     height: 30px;
     margin-left: 4px;
@@ -881,13 +876,14 @@ const ct = ot(le), ht = Le`
     filter: blur(28px) saturate(1.2);
     opacity: 0.5;
   }
-  ha-card.tab-playing .tab-content,
-  ha-card.tab-playing .tab-bar {
+  .tab-content,
+  .mini-player,
+  .tab-bar {
     position: relative;
     z-index: 1;
   }
   /* Header mit Popovers (Player-Menü, Lautstärke) muss über dem Inhalt liegen. */
-  ha-card.tab-playing .header {
+  .header {
     z-index: 10;
   }
   .playing-view {
@@ -1381,7 +1377,6 @@ const ct = ot(le), ht = Le`
   .mini-player {
     flex-shrink: 0;
     cursor: pointer;
-    background: color-mix(in srgb, var(--text) 6%, var(--bg));
     color: var(--text);
   }
   .mini-progress {
@@ -1408,13 +1403,9 @@ const ct = ot(le), ht = Le`
   .tab-bar {
     display: flex;
     height: 52px;
-    background: var(--accent);
-    color: var(--on-accent);
-    flex-shrink: 0;
-  }
-  ha-card.tab-playing .tab-bar {
     background: transparent;
     color: var(--text);
+    flex-shrink: 0;
   }
   .tab-btn {
     flex: 1;
@@ -2958,7 +2949,7 @@ var Qt = Object.defineProperty, Ut = Object.getOwnPropertyDescriptor, g = (i, e,
     (a = i[n]) && (r = (s ? a(e, t, r) : a(r)) || r);
   return s && r && Qt(e, t, r), r;
 };
-const Rt = "0.13.0";
+const Rt = "0.13.1";
 let _ = class extends C {
   constructor() {
     super(...arguments), this._connected = !1, this._error = null, this._players = [], this._queues = [], this._queueItems = [], this._selectedPlayerId = null, this._elapsed = 0, this._tab = "playing", this._playerMenuOpen = !1, this._volOpen = !1, this._ctxItem = null, this._brokenImgs = /* @__PURE__ */ new Set(), this._browseItems = [], this._browseLoading = !1, this._browseStack = [], this._browseError = null, this._searchOpen = !1, this._searchPath = null, this._searchValue = "", this._toast = null, this._groupDialogOpen = !1, this._groupSelection = /* @__PURE__ */ new Set(), this._dragIndex = null, this._dragOverIndex = null, this._browseViewOverride = null, this._manifests = /* @__PURE__ */ new Map(), this._everConnected = !1, this._backend = null, this._backendKey = null, this._lastElapsedUpdated = 0, this._playbackSpeed = 1, this._pendingRefresh = { players: !1, queues: !1, items: !1 }, this._optimisticPower = /* @__PURE__ */ new Map(), this._browseCache = /* @__PURE__ */ new Map(), this._browseGeneration = 0, this._queueScrolled = !1, this._userSelected = !1, this._onKeyDown = (i) => {
@@ -3308,15 +3299,15 @@ let _ = class extends C {
       >`;
     if (!this._connected && !this._everConnected)
       return c`<ha-card><div class="msg">Verbinde…</div></ha-card>`;
-    const i = this._effectiveTab, e = i === "playing" ? this._imageUrl(
+    const i = this._effectiveTab, e = this._imageUrl(
       ((a = (n = this._currentQueue) == null ? void 0 : n.current_item) == null ? void 0 : a.image) ?? ((h = (o = (l = this._currentQueue) == null ? void 0 : l.current_item) == null ? void 0 : o.media_item) == null ? void 0 : h.image),
       512
-    ) : null;
+    );
     return c`
       <ha-card class="${this._connected ? "" : "reconnecting"} tab-${i}">
-        ${i === "playing" ? c`<div class="np-bgnd">
-              ${e ? c`<div class="np-bgnd-cover" style="background-image:url('${e}')"></div>` : u}
-            </div>` : u}
+        <div class="np-bgnd">
+          ${e ? c`<div class="np-bgnd-cover" style="background-image:url('${e}')"></div>` : u}
+        </div>
         ${this._connected ? u : c`<div class="reconnect-bar">
               <ha-icon icon="mdi:lan-disconnect"></ha-icon> Verbindung verloren – neu verbinden…
             </div>`}

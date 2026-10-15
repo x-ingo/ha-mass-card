@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.1] - 2026-10-15
+
+### Changed
+- Browse and Queue now share the Playing look: transparent toolbar, mini-player and bottom
+  navigation over a blurred cover background on all tabs, so switching tabs no longer flips
+  between an accent-coloured frame and a white middle.
+
 ## [0.13.0] - 2026-10-15
 
 ### Changed

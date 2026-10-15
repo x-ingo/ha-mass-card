@@ -689,23 +689,18 @@ export class HaMassCard extends LitElement {
       return html`<ha-card><div class="msg">Verbinde…</div></ha-card>`;
 
     const tab = this._effectiveTab;
-    const coverUrl =
-      tab === "playing"
-        ? this._imageUrl(
-            this._currentQueue?.current_item?.image ??
-              this._currentQueue?.current_item?.media_item?.image,
-            512,
-          )
-        : null;
+    // Weichgezeichnetes Cover als Hintergrund auf allen Tabs → Tabwechsel wirkt nicht „springend".
+    const coverUrl = this._imageUrl(
+      this._currentQueue?.current_item?.image ?? this._currentQueue?.current_item?.media_item?.image,
+      512,
+    );
     return html`
       <ha-card class="${this._connected ? "" : "reconnecting"} tab-${tab}">
-        ${tab === "playing"
-          ? html`<div class="np-bgnd">
-              ${coverUrl
-                ? html`<div class="np-bgnd-cover" style="background-image:url('${coverUrl}')"></div>`
-                : nothing}
-            </div>`
-          : nothing}
+        <div class="np-bgnd">
+          ${coverUrl
+            ? html`<div class="np-bgnd-cover" style="background-image:url('${coverUrl}')"></div>`
+            : nothing}
+        </div>
         ${!this._connected
           ? html`<div class="reconnect-bar">
               <ha-icon icon="mdi:lan-disconnect"></ha-icon> Verbindung verloren – neu verbinden…

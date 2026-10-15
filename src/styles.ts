@@ -9,7 +9,6 @@ export const cardStyles = css`
     --bg: var(--card-background-color, #fff);
     --divider: var(--divider-color, rgba(0, 0, 0, 0.12));
     --hover: var(--secondary-background-color, rgba(0, 0, 0, 0.04));
-    --on-accent: var(--text-primary-color, #fff);
     --line: color-mix(in srgb, var(--text) 10%, transparent);
   }
 
@@ -65,10 +64,6 @@ export const cardStyles = css`
     flex-shrink: 0;
     position: relative;
     z-index: 5;
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-  ha-card.tab-playing .header {
     background: transparent;
     color: var(--text);
   }
@@ -165,8 +160,8 @@ export const cardStyles = css`
     opacity: 0.8;
   }
   .hdr-play {
-    background: var(--on-accent);
-    color: var(--accent);
+    background: var(--text);
+    color: var(--bg);
     width: 30px;
     height: 30px;
     margin-left: 4px;
@@ -230,13 +225,14 @@ export const cardStyles = css`
     filter: blur(28px) saturate(1.2);
     opacity: 0.5;
   }
-  ha-card.tab-playing .tab-content,
-  ha-card.tab-playing .tab-bar {
+  .tab-content,
+  .mini-player,
+  .tab-bar {
     position: relative;
     z-index: 1;
   }
   /* Header mit Popovers (Player-Menü, Lautstärke) muss über dem Inhalt liegen. */
-  ha-card.tab-playing .header {
+  .header {
     z-index: 10;
   }
   .playing-view {
@@ -730,7 +726,6 @@ export const cardStyles = css`
   .mini-player {
     flex-shrink: 0;
     cursor: pointer;
-    background: color-mix(in srgb, var(--text) 6%, var(--bg));
     color: var(--text);
   }
   .mini-progress {
@@ -757,13 +752,9 @@ export const cardStyles = css`
   .tab-bar {
     display: flex;
     height: 52px;
-    background: var(--accent);
-    color: var(--on-accent);
-    flex-shrink: 0;
-  }
-  ha-card.tab-playing .tab-bar {
     background: transparent;
     color: var(--text);
+    flex-shrink: 0;
   }
   .tab-btn {
     flex: 1;
