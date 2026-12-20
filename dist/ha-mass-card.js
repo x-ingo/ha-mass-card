@@ -75,7 +75,7 @@ const { is: Be, defineProperty: He, getOwnPropertyDescriptor: Ge, getOwnProperty
   return t;
 } }, ue = (i, e) => !Be(i, e), fe = { attribute: !0, type: String, converter: Z, reflect: !1, useDefault: !1, hasChanged: ue };
 Symbol.metadata ?? (Symbol.metadata = Symbol("metadata")), k.litPropertyMetadata ?? (k.litPropertyMetadata = /* @__PURE__ */ new WeakMap());
-let C = class extends HTMLElement {
+let M = class extends HTMLElement {
   static addInitializer(e) {
     this._$Ei(), (this.l ?? (this.l = [])).push(e);
   }
@@ -278,16 +278,16 @@ let C = class extends HTMLElement {
   firstUpdated(e) {
   }
 };
-C.elementStyles = [], C.shadowRootOptions = { mode: "open" }, C[U("elementProperties")] = /* @__PURE__ */ new Map(), C[U("finalized")] = /* @__PURE__ */ new Map(), ie == null || ie({ ReactiveElement: C }), (k.reactiveElementVersions ?? (k.reactiveElementVersions = [])).push("2.1.2");
+M.elementStyles = [], M.shadowRootOptions = { mode: "open" }, M[U("elementProperties")] = /* @__PURE__ */ new Map(), M[U("finalized")] = /* @__PURE__ */ new Map(), ie == null || ie({ ReactiveElement: M }), (k.reactiveElementVersions ?? (k.reactiveElementVersions = [])).push("2.1.2");
 /**
  * @license
  * Copyright 2017 Google LLC
  * SPDX-License-Identifier: BSD-3-Clause
  */
-const N = globalThis, ge = (i) => i, J = N.trustedTypes, ye = J ? J.createPolicy("lit-html", { createHTML: (i) => i }) : void 0, Ee = "$lit$", $ = `lit$${Math.random().toFixed(9).slice(2)}$`, Ie = "?" + $, Ke = `<${Ie}>`, T = document, D = () => T.createComment(""), B = (i) => i === null || typeof i != "object" && typeof i != "function", de = Array.isArray, Ze = (i) => de(i) || typeof (i == null ? void 0 : i[Symbol.iterator]) == "function", se = `[ 	
+const N = globalThis, ge = (i) => i, J = N.trustedTypes, ye = J ? J.createPolicy("lit-html", { createHTML: (i) => i }) : void 0, Ie = "$lit$", $ = `lit$${Math.random().toFixed(9).slice(2)}$`, Ee = "?" + $, Ke = `<${Ee}>`, q = document, D = () => q.createComment(""), B = (i) => i === null || typeof i != "object" && typeof i != "function", de = Array.isArray, Ze = (i) => de(i) || typeof (i == null ? void 0 : i[Symbol.iterator]) == "function", se = `[ 	
 \f\r]`, Q = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, be = /-->/g, ve = />/g, P = RegExp(`>|${se}(?:([^\\s"'>=/]+)(${se}*=${se}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`, "g"), we = /'/g, xe = /"/g, Te = /^(?:script|style|textarea|title)$/i, Je = (i) => (e, ...t) => ({ _$litType$: i, strings: e, values: t }), h = Je(1), M = Symbol.for("lit-noChange"), u = Symbol.for("lit-nothing"), $e = /* @__PURE__ */ new WeakMap(), S = T.createTreeWalker(T, 129);
-function Me(i, e) {
+\f\r"'\`<>=]|("|')|))|$)`, "g"), we = /'/g, xe = /"/g, qe = /^(?:script|style|textarea|title)$/i, Je = (i) => (e, ...t) => ({ _$litType$: i, strings: e, values: t }), h = Je(1), T = Symbol.for("lit-noChange"), u = Symbol.for("lit-nothing"), $e = /* @__PURE__ */ new WeakMap(), S = q.createTreeWalker(q, 129);
+function Te(i, e) {
   if (!de(i) || !i.hasOwnProperty("raw")) throw Error("invalid template strings array");
   return ye !== void 0 ? ye.createHTML(e) : e;
 }
@@ -297,11 +297,11 @@ const Ye = (i, e) => {
   for (let l = 0; l < t; l++) {
     const o = i[l];
     let c, d, p = -1, m = 0;
-    for (; m < o.length && (a.lastIndex = m, d = a.exec(o), d !== null); ) m = a.lastIndex, a === Q ? d[1] === "!--" ? a = be : d[1] !== void 0 ? a = ve : d[2] !== void 0 ? (Te.test(d[2]) && (r = RegExp("</" + d[2], "g")), a = P) : d[3] !== void 0 && (a = P) : a === P ? d[0] === ">" ? (a = r ?? Q, p = -1) : d[1] === void 0 ? p = -2 : (p = a.lastIndex - d[2].length, c = d[1], a = d[3] === void 0 ? P : d[3] === '"' ? xe : we) : a === xe || a === we ? a = P : a === be || a === ve ? a = Q : (a = P, r = void 0);
+    for (; m < o.length && (a.lastIndex = m, d = a.exec(o), d !== null); ) m = a.lastIndex, a === Q ? d[1] === "!--" ? a = be : d[1] !== void 0 ? a = ve : d[2] !== void 0 ? (qe.test(d[2]) && (r = RegExp("</" + d[2], "g")), a = P) : d[3] !== void 0 && (a = P) : a === P ? d[0] === ">" ? (a = r ?? Q, p = -1) : d[1] === void 0 ? p = -2 : (p = a.lastIndex - d[2].length, c = d[1], a = d[3] === void 0 ? P : d[3] === '"' ? xe : we) : a === xe || a === we ? a = P : a === be || a === ve ? a = Q : (a = P, r = void 0);
     const f = a === P && i[l + 1].startsWith("/>") ? " " : "";
-    n += a === Q ? o + Ke : p >= 0 ? (s.push(c), o.slice(0, p) + Ee + o.slice(p) + $ + f) : o + $ + (p === -2 ? l : f);
+    n += a === Q ? o + Ke : p >= 0 ? (s.push(c), o.slice(0, p) + Ie + o.slice(p) + $ + f) : o + $ + (p === -2 ? l : f);
   }
-  return [Me(i, n + (i[t] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), s];
+  return [Te(i, n + (i[t] || "<?>") + (e === 2 ? "</svg>" : e === 3 ? "</math>" : "")), s];
 };
 class H {
   constructor({ strings: e, _$litType$: t }, s) {
@@ -315,11 +315,11 @@ class H {
     }
     for (; (r = S.nextNode()) !== null && o.length < l; ) {
       if (r.nodeType === 1) {
-        if (r.hasAttributes()) for (const p of r.getAttributeNames()) if (p.endsWith(Ee)) {
+        if (r.hasAttributes()) for (const p of r.getAttributeNames()) if (p.endsWith(Ie)) {
           const m = d[a++], f = r.getAttribute(p).split($), b = /([.?@])?(.*)/.exec(m);
           o.push({ type: 1, index: n, name: b[2], strings: f, ctor: b[1] === "." ? et : b[1] === "?" ? tt : b[1] === "@" ? it : ee }), r.removeAttribute(p);
         } else p.startsWith($) && (o.push({ type: 6, index: n }), r.removeAttribute(p));
-        if (Te.test(r.tagName)) {
+        if (qe.test(r.tagName)) {
           const p = r.textContent.split($), m = p.length - 1;
           if (m > 0) {
             r.textContent = J ? J.emptyScript : "";
@@ -327,7 +327,7 @@ class H {
             r.append(p[m], D());
           }
         }
-      } else if (r.nodeType === 8) if (r.data === Ie) o.push({ type: 2, index: n });
+      } else if (r.nodeType === 8) if (r.data === Ee) o.push({ type: 2, index: n });
       else {
         let p = -1;
         for (; (p = r.data.indexOf($, p + 1)) !== -1; ) o.push({ type: 7, index: n }), p += $.length - 1;
@@ -336,13 +336,13 @@ class H {
     }
   }
   static createElement(e, t) {
-    const s = T.createElement("template");
+    const s = q.createElement("template");
     return s.innerHTML = e, s;
   }
 }
 function O(i, e, t = i, s) {
   var a, l;
-  if (e === M) return e;
+  if (e === T) return e;
   let r = s !== void 0 ? (a = t._$Co) == null ? void 0 : a[s] : t._$Cl;
   const n = B(e) ? void 0 : e._$litDirective$;
   return (r == null ? void 0 : r.constructor) !== n && ((l = r == null ? void 0 : r._$AO) == null || l.call(r, !1), n === void 0 ? r = void 0 : (r = new n(i), r._$AT(i, t, s)), s !== void 0 ? (t._$Co ?? (t._$Co = []))[s] = r : t._$Cl = r), r !== void 0 && (e = O(i, r._$AS(i, e.values), r, s)), e;
@@ -358,7 +358,7 @@ class Xe {
     return this._$AM._$AU;
   }
   u(e) {
-    const { el: { content: t }, parts: s } = this._$AD, r = ((e == null ? void 0 : e.creationScope) ?? T).importNode(t, !0);
+    const { el: { content: t }, parts: s } = this._$AD, r = ((e == null ? void 0 : e.creationScope) ?? q).importNode(t, !0);
     S.currentNode = r;
     let n = S.nextNode(), a = 0, l = 0, o = s[0];
     for (; o !== void 0; ) {
@@ -368,7 +368,7 @@ class Xe {
       }
       a !== (o == null ? void 0 : o.index) && (n = S.nextNode(), a++);
     }
-    return S.currentNode = T, r;
+    return S.currentNode = q, r;
   }
   p(e) {
     let t = 0;
@@ -395,7 +395,7 @@ class G {
     return this._$AB;
   }
   _$AI(e, t = this) {
-    e = O(this, e, t), B(e) ? e === u || e == null || e === "" ? (this._$AH !== u && this._$AR(), this._$AH = u) : e !== this._$AH && e !== M && this._(e) : e._$litType$ !== void 0 ? this.$(e) : e.nodeType !== void 0 ? this.T(e) : Ze(e) ? this.k(e) : this._(e);
+    e = O(this, e, t), B(e) ? e === u || e == null || e === "" ? (this._$AH !== u && this._$AR(), this._$AH = u) : e !== this._$AH && e !== T && this._(e) : e._$litType$ !== void 0 ? this.$(e) : e.nodeType !== void 0 ? this.T(e) : Ze(e) ? this.k(e) : this._(e);
   }
   O(e) {
     return this._$AA.parentNode.insertBefore(e, this._$AB);
@@ -404,11 +404,11 @@ class G {
     this._$AH !== e && (this._$AR(), this._$AH = this.O(e));
   }
   _(e) {
-    this._$AH !== u && B(this._$AH) ? this._$AA.nextSibling.data = e : this.T(T.createTextNode(e)), this._$AH = e;
+    this._$AH !== u && B(this._$AH) ? this._$AA.nextSibling.data = e : this.T(q.createTextNode(e)), this._$AH = e;
   }
   $(e) {
     var n;
-    const { values: t, _$litType$: s } = e, r = typeof s == "number" ? this._$AC(e) : (s.el === void 0 && (s.el = H.createElement(Me(s.h, s.h[0]), this.options)), s);
+    const { values: t, _$litType$: s } = e, r = typeof s == "number" ? this._$AC(e) : (s.el === void 0 && (s.el = H.createElement(Te(s.h, s.h[0]), this.options)), s);
     if (((n = this._$AH) == null ? void 0 : n._$AD) === r) this._$AH.p(t);
     else {
       const a = new Xe(r, this), l = a.u(this.options);
@@ -451,11 +451,11 @@ class ee {
   _$AI(e, t = this, s, r) {
     const n = this.strings;
     let a = !1;
-    if (n === void 0) e = O(this, e, t, 0), a = !B(e) || e !== this._$AH && e !== M, a && (this._$AH = e);
+    if (n === void 0) e = O(this, e, t, 0), a = !B(e) || e !== this._$AH && e !== T, a && (this._$AH = e);
     else {
       const l = e;
       let o, c;
-      for (e = n[0], o = 0; o < n.length - 1; o++) c = O(this, l[s + o], t, o), c === M && (c = this._$AH[o]), a || (a = !B(c) || c !== this._$AH[o]), c === u ? e = u : e !== u && (e += (c ?? "") + n[o + 1]), this._$AH[o] = c;
+      for (e = n[0], o = 0; o < n.length - 1; o++) c = O(this, l[s + o], t, o), c === T && (c = this._$AH[o]), a || (a = !B(c) || c !== this._$AH[o]), c === u ? e = u : e !== u && (e += (c ?? "") + n[o + 1]), this._$AH[o] = c;
     }
     a && !r && this.j(e);
   }
@@ -484,7 +484,7 @@ class it extends ee {
     super(e, t, s, r, n), this.type = 5;
   }
   _$AI(e, t = this) {
-    if ((e = O(this, e, t, 0) ?? u) === M) return;
+    if ((e = O(this, e, t, 0) ?? u) === T) return;
     const s = this._$AH, r = e === u && s !== u || e.capture !== s.capture || e.once !== s.once || e.passive !== s.passive, n = e !== u && (s === u || r);
     r && this.element.removeEventListener(this.name, this, s), n && this.element.addEventListener(this.name, this, e), this._$AH = e;
   }
@@ -521,7 +521,7 @@ const rt = (i, e, t) => {
  * SPDX-License-Identifier: BSD-3-Clause
  */
 const A = globalThis;
-let q = class extends C {
+let C = class extends M {
   constructor() {
     super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;
   }
@@ -543,20 +543,20 @@ let q = class extends C {
     super.disconnectedCallback(), (e = this._$Do) == null || e.setConnected(!1);
   }
   render() {
-    return M;
+    return T;
   }
 };
 var Se;
-q._$litElement$ = !0, q.finalized = !0, (Se = A.litElementHydrateSupport) == null || Se.call(A, { LitElement: q });
+C._$litElement$ = !0, C.finalized = !0, (Se = A.litElementHydrateSupport) == null || Se.call(A, { LitElement: C });
 const ne = A.litElementPolyfillSupport;
-ne == null || ne({ LitElement: q });
+ne == null || ne({ LitElement: C });
 (A.litElementVersions ?? (A.litElementVersions = [])).push("4.2.2");
 /**
  * @license
  * Copyright 2017 Google LLC
  * SPDX-License-Identifier: BSD-3-Clause
  */
-const Ce = (i) => (e, t) => {
+const Me = (i) => (e, t) => {
   t !== void 0 ? t.addInitializer(() => {
     customElements.define(i, e);
   }) : customElements.define(i, e);
@@ -634,7 +634,7 @@ class oe extends ct {
   }
   render(e) {
     if (e === u || e == null) return this._t = void 0, this.it = e;
-    if (e === M) return e;
+    if (e === T) return e;
     if (typeof e != "string") throw Error(this.constructor.directiveName + "() called with a non-string value");
     if (e === this.it) return this._t;
     this.it = e;
@@ -1799,7 +1799,7 @@ const ht = lt(le), ut = Ne`
     --mdc-icon-size: 20px;
   }
 `, ae = 1e4, dt = 1e3, pt = 3e4;
-class qe {
+class Ce {
   constructor(e, t) {
     this.ws = null, this.msgCounter = 0, this.pending = /* @__PURE__ */ new Map(), this.eventHandlers = [], this.connectPromise = null, this.connectResolve = null, this.connectReject = null, this.reconnectTimer = null, this.reconnectAttempts = 0, this.serverInfo = null, this.connected = !1, this.authFailed = !1, this.lastError = null, this.url = e, this.token = t;
   }
@@ -2004,7 +2004,7 @@ const _t = 8, ke = [
 };
 class ft {
   constructor(e, t) {
-    this.handlers = [], this.client = new qe(e, t), this.client.onStateChange = () => {
+    this.handlers = [], this.client = new Ce(e, t), this.client.onStateChange = () => {
       var s;
       return (s = this.onStateChange) == null ? void 0 : s.call(this);
     }, this.unsubInner = this.client.onEvent((s) => this._translate(s));
@@ -2154,7 +2154,7 @@ class ft {
     return this.client.ungroup(e);
   }
 }
-const E = "lms-ha:", I = (i) => `${E}${i}`, x = (i) => i.startsWith(E) ? i.slice(E.length) : i, Y = "lmsmedia:", Pe = 5e3, gt = 200, yt = ["spoton", "spotty"], bt = "tags:acdgKlNuxJ";
+const I = "lms-ha:", E = (i) => `${I}${i}`, x = (i) => i.startsWith(I) ? i.slice(I.length) : i, Y = "lmsmedia:", Pe = 5e3, gt = 200, yt = ["spoton", "spotty"], bt = "tags:acdgKlNuxJ";
 function L(i, e) {
   return Y + JSON.stringify([i, e]);
 }
@@ -2263,9 +2263,9 @@ const X = (i) => typeof i == "number" && !Number.isNaN(i) ? i : null;
 function St(i, e = [], t = !1) {
   const s = i.attributes, r = kt(X(s.supported_features) ?? 0);
   t && r.push("queue");
-  const n = r.includes("power"), a = X(s.volume_level), o = (Array.isArray(s.group_members) ? s.group_members : []).filter((d) => d !== i.entity_id).map(I), c = e.filter((d) => d !== i.entity_id).map(I);
+  const n = r.includes("power"), a = X(s.volume_level), o = (Array.isArray(s.group_members) ? s.group_members : []).filter((d) => d !== i.entity_id).map(E), c = e.filter((d) => d !== i.entity_id).map(E);
   return {
-    player_id: I(i.entity_id),
+    player_id: E(i.entity_id),
     name: s.friendly_name ?? i.entity_id,
     display_name: s.friendly_name ?? i.entity_id,
     icon: typeof s.icon == "string" ? s.icon : void 0,
@@ -2285,7 +2285,7 @@ function St(i, e = [], t = !1) {
 }
 function At(i, e) {
   const t = i.attributes, s = ze(i.state), r = Qe(t.entity_picture, e), n = r ? { type: "thumb", path: r, provider: "", remotely_accessible: !0 } : void 0, a = t.media_title, l = t.media_artist, o = t.media_album_name, c = X(t.media_duration), d = a ? {
-    queue_id: I(i.entity_id),
+    queue_id: E(i.entity_id),
     queue_item_id: "current",
     name: a,
     duration: c,
@@ -2299,7 +2299,7 @@ function At(i, e) {
     image: n
   } : null, p = X(t.media_position) ?? 0, m = Date.parse(String(t.media_position_updated_at ?? "")) || Date.now(), f = s === "playing" ? p + (Date.now() - m) / 1e3 : p, b = t.query_result, v = Array.isArray(b == null ? void 0 : b.playlist_loop) ? b.playlist_loop : null, w = b == null ? void 0 : b.playlist_cur_index, Le = v && w != null && w !== "" ? Number(w) : null;
   return {
-    queue_id: I(i.entity_id),
+    queue_id: E(i.entity_id),
     active: !0,
     display_name: t.friendly_name ?? i.entity_id,
     available: i.state !== "unavailable",
@@ -2315,10 +2315,10 @@ function At(i, e) {
     next_item: null
   };
 }
-function Et(i, e) {
+function It(i, e) {
   const t = i, s = Array.isArray(t == null ? void 0 : t.playlist_loop) ? t.playlist_loop : null;
   if (!s) return { items: [], currentIndex: null };
-  const r = I(e), n = s.map((o, c) => {
+  const r = E(e), n = s.map((o, c) => {
     const d = o.title || o.url || "—", p = o.artist, m = o.album, f = o.duration, b = Oe(o.artwork_url), v = b ? { type: "thumb", path: b, provider: "", remotely_accessible: !0 } : void 0, w = typeof f == "number" ? f : typeof f == "string" && parseFloat(f) || null;
     return {
       queue_id: r,
@@ -2337,7 +2337,7 @@ function Et(i, e) {
   }), a = t == null ? void 0 : t.playlist_cur_index, l = a != null && a !== "" ? Number(a) : null;
   return { items: n, currentIndex: l };
 }
-function It(i) {
+function Et(i) {
   if (!i) return "∅";
   const e = i.attributes;
   return [
@@ -2364,7 +2364,7 @@ function Re(i) {
   const t = Array.isArray(e.playlist_loop) ? e.playlist_loop.length : 0;
   return `${e.playlist_timestamp}:${e.playlist_cur_index}:${t}`;
 }
-class Tt {
+class qt {
   constructor(e, t) {
     this.handlers = [], this._signatures = /* @__PURE__ */ new Map(), this._queueSignatures = /* @__PURE__ */ new Map(), this._wasConnected = !1, this._activeEntityId = null, this._rawQueryPending = null, this.entityIds = e, this._origin = t ?? (typeof location < "u" ? location.origin : "");
   }
@@ -2413,7 +2413,7 @@ class Tt {
     let r = !1;
     const n = [];
     for (const o of this.entityIds) {
-      const c = It(e.states[o]);
+      const c = Et(e.states[o]);
       this._signatures.get(o) !== c && (this._signatures.set(o, c), r = !0);
       const d = Re((l = e.states[o]) == null ? void 0 : l.attributes.query_result);
       this._queueSignatures.get(o) !== d && (this._queueSignatures.set(o, d), o !== s && n.push(o));
@@ -2421,7 +2421,7 @@ class Tt {
     if (!t) {
       r && (this._emit({ kind: "players" }), this._emit({ kind: "queues" }));
       for (const o of n)
-        this._emit({ kind: "queue-items", playerId: I(o) });
+        this._emit({ kind: "queue-items", playerId: E(o) });
     }
   }
   /**
@@ -2430,7 +2430,7 @@ class Tt {
    * weg (MA/null) → Poll stoppen. MA-IDs ergeben `null`. Bei gleicher Entity passiert nichts.
    */
   setActivePlayer(e) {
-    const t = e != null && e.startsWith(E) ? x(e) : null;
+    const t = e != null && e.startsWith(I) ? x(e) : null;
     t !== this._activeEntityId && (this._activeEntityId = t, this._stopQueuePoll(), t && this._queueCapable(t) && (this._requestQueue(t), this._queuePollTimer = setInterval(() => this._requestQueue(t), Pe)));
   }
   _stopQueuePoll() {
@@ -2513,7 +2513,7 @@ class Tt {
   async getQueueItems(e) {
     var r, n, a;
     const t = x(e), s = (a = (n = (r = this._hass) == null ? void 0 : r.states) == null ? void 0 : n[t]) == null ? void 0 : a.attributes.query_result;
-    return Et(s, t).items;
+    return It(s, t).items;
   }
   // MA-spezifisch (Provider-Logos) — für LMS irrelevant.
   async getProviderManifests() {
@@ -2704,7 +2704,7 @@ class Tt {
     return this._call("unjoin", this._entityData(e));
   }
 }
-class Mt {
+class Tt {
   constructor() {
     this.handlers = [], this._unsubs = [], this._activePlayerId = null;
   }
@@ -2726,7 +2726,7 @@ class Mt {
   }
   /** Routing rein über das Player-ID-Präfix. */
   _route(e) {
-    return e.startsWith(E) ? this.lms : this.ma;
+    return e.startsWith(I) ? this.lms : this.ma;
   }
   // --- Lifecycle ---
   async connect() {
@@ -2793,7 +2793,7 @@ class Mt {
   browse(e) {
     var r, n;
     if (W(e)) return ((r = this.lms) == null ? void 0 : r.browse(e)) ?? Promise.resolve([]);
-    const s = !!((n = this._activePlayerId) != null && n.startsWith(E)) ? this.lms ?? this.ma : this.ma ?? this.lms;
+    const s = !!((n = this._activePlayerId) != null && n.startsWith(I)) ? this.lms ?? this.ma : this.ma ?? this.lms;
     return (s == null ? void 0 : s.browse(e)) ?? Promise.resolve([]);
   }
   // F4: Play-URI eines Ordner-Containers — an die Quelle des Items (per Pfad-Präfix) routen.
@@ -2816,7 +2816,7 @@ class Mt {
     var t, s, r;
     const e = this._activePlayerId;
     if (e)
-      return e.startsWith(E) && ((t = this.ma) != null && t.connected) && ((r = (s = this.lms) == null ? void 0 : s.isMassEntity) != null && r.call(s, e)) ? this.ma : this._route(e);
+      return e.startsWith(I) && ((t = this.ma) != null && t.connected) && ((r = (s = this.lms) == null ? void 0 : s.isMassEntity) != null && r.call(s, e)) ? this.ma : this._route(e);
   }
   canGlobalSearch() {
     var t;
@@ -2904,12 +2904,12 @@ const F = {
    *  MA immer; LMS nur bei squeezebox-Entities. Steuert die Sichtbarkeit des Queue-Tabs. */
   QUEUE: "queue"
 };
-var Ct = Object.defineProperty, qt = Object.getOwnPropertyDescriptor, j = (i, e, t, s) => {
-  for (var r = s > 1 ? void 0 : s ? qt(e, t) : e, n = i.length - 1, a; n >= 0; n--)
+var Mt = Object.defineProperty, Ct = Object.getOwnPropertyDescriptor, j = (i, e, t, s) => {
+  for (var r = s > 1 ? void 0 : s ? Ct(e, t) : e, n = i.length - 1, a; n >= 0; n--)
     (a = i[n]) && (r = (s ? a(e, t, r) : a(r)) || r);
-  return s && r && Ct(e, t, r), r;
+  return s && r && Mt(e, t, r), r;
 };
-let z = class extends q {
+let z = class extends C {
   constructor() {
     super(...arguments), this._players = [], this._loadError = null, this._loadedKey = null, this._computeLabel = (i) => ({
       url: "Music-Assistant-URL (WebSocket, optional)",
@@ -2978,7 +2978,7 @@ let z = class extends q {
     const t = `${i}|${e ?? ""}`;
     if (t === this._loadedKey) return;
     this._loadedKey = t, this._loadError = null;
-    const s = new qe(i, e);
+    const s = new Ce(i, e);
     try {
       await s.connect(), this._players = await s.getPlayers();
     } catch (a) {
@@ -3029,7 +3029,7 @@ j([
   g()
 ], z.prototype, "_loadError", 2);
 z = j([
-  Ce("ha-mass-card-editor")
+  Me("ha-mass-card-editor")
 ], z);
 function Ot(i) {
   return i ? i.startsWith("mdi:") ? i : i.startsWith("mdi-") ? `mdi:${i.slice(4)}` : `mdi:${i}` : null;
@@ -3072,8 +3072,8 @@ var Nt = Object.defineProperty, Dt = Object.getOwnPropertyDescriptor, y = (i, e,
     (a = i[n]) && (r = (s ? a(e, t, r) : a(r)) || r);
   return s && r && Nt(e, t, r), r;
 };
-const Bt = "0.14.0";
-let _ = class extends q {
+const Bt = "0.14.1";
+let _ = class extends C {
   constructor() {
     super(...arguments), this._connected = !1, this._error = null, this._players = [], this._queues = [], this._queueItems = [], this._selectedPlayerId = null, this._elapsed = 0, this._tab = "playing", this._playerMenuOpen = !1, this._volOpen = !1, this._ctxItem = null, this._brokenImgs = /* @__PURE__ */ new Set(), this._browseItems = [], this._browseLoading = !1, this._browseStack = [], this._browseError = null, this._searchOpen = !1, this._searchPath = null, this._searchGlobal = !1, this._searchValue = "", this._toast = null, this._groupDialogOpen = !1, this._groupSelection = /* @__PURE__ */ new Set(), this._dragIndex = null, this._dragOverIndex = null, this._browseViewOverride = null, this._manifests = /* @__PURE__ */ new Map(), this._everConnected = !1, this._backend = null, this._backendKey = null, this._lastElapsedUpdated = 0, this._playbackSpeed = 1, this._pendingRefresh = { players: !1, queues: !1, items: !1 }, this._optimisticPower = /* @__PURE__ */ new Map(), this._browseCache = /* @__PURE__ */ new Map(), this._browseGeneration = 0, this._queueScrolled = !1, this._userSelected = !1, this._onKeyDown = (i) => {
       if (i.key === "Escape") {
@@ -3159,8 +3159,8 @@ let _ = class extends q {
     const t = `${i ?? ""}|${((a = this.config) == null ? void 0 : a.token) ?? ""}|${e.join(",")}`;
     if (this._backend && this._backendKey === t) return;
     this._cleanup(), this._backendKey = t, this._error = null;
-    const s = new Mt();
-    i && s.setMass(new ft(i, (l = this.config) == null ? void 0 : l.token)), e.length && s.setLms(new Tt(e)), this._backend = s, s.onStateChange = () => {
+    const s = new Tt();
+    i && s.setMass(new ft(i, (l = this.config) == null ? void 0 : l.token)), e.length && s.setLms(new qt(e)), this._backend = s, s.onStateChange = () => {
       this._backend === s && (this._connected = s.connected, s.connected ? (this._everConnected = !0, this._error = null, this._loadData(s)) : s.authFailed && (this._error = s.lastError ?? "Authentifizierung fehlgeschlagen"), this.requestUpdate());
     }, this._unsubEvents = s.onEvent((o) => {
       if (this._backend === s)
@@ -3169,10 +3169,10 @@ let _ = class extends q {
             this._scheduleRefresh({ queues: !0 });
             break;
           case "queue-items":
-            o.playerId === this._selectedPlayerId && this._scheduleRefresh({ items: !0 });
+            o.playerId === this._queueId && this._scheduleRefresh({ items: !0 });
             break;
           case "elapsed":
-            o.playerId === this._selectedPlayerId && (this._elapsed = o.elapsed, this._lastElapsedUpdated = Date.now());
+            o.playerId === this._queueId && (this._elapsed = o.elapsed, this._lastElapsedUpdated = Date.now());
             break;
           case "players":
             this._scheduleRefresh({ players: !0 });
@@ -3186,7 +3186,7 @@ let _ = class extends q {
     }
   }
   async _loadData(i) {
-    this._backend === i && (this._refreshManifests(), await this._refreshPlayers(), await this._refreshQueues(), this._ensureSelection(), this._selectedPlayerId && await this._refreshQueueItems(this._selectedPlayerId), this._startProgressTimer());
+    this._backend === i && (this._refreshManifests(), await this._refreshPlayers(), await this._refreshQueues(), this._ensureSelection(), this._queueId && await this._refreshQueueItems(this._queueId), this._startProgressTimer());
   }
   _cleanup() {
     var e;
@@ -3224,7 +3224,7 @@ let _ = class extends q {
     i.players && (this._pendingRefresh.players = !0), i.queues && (this._pendingRefresh.queues = !0), i.items && (this._pendingRefresh.items = !0), !this._refreshTimer && (this._refreshTimer = setTimeout(async () => {
       this._refreshTimer = void 0;
       const e = this._pendingRefresh;
-      this._pendingRefresh = { players: !1, queues: !1, items: !1 }, e.players && await this._refreshPlayers(), e.queues && await this._refreshQueues(), (e.players || e.queues) && this._ensureSelection(), e.items && this._selectedPlayerId && this._refreshQueueItems(this._selectedPlayerId);
+      this._pendingRefresh = { players: !1, queues: !1, items: !1 }, e.players && await this._refreshPlayers(), e.queues && await this._refreshQueues(), (e.players || e.queues) && this._ensureSelection(), e.items && this._queueId && this._refreshQueueItems(this._queueId);
     }, 250));
   }
   _startProgressTimer() {
@@ -3237,7 +3237,23 @@ let _ = class extends q {
     }, 500);
   }
   get _currentQueue() {
-    return this._queues.find((i) => i.queue_id === this._selectedPlayerId) ?? null;
+    const i = this._queueId;
+    return this._queues.find((e) => e.queue_id === i) ?? null;
+  }
+  /**
+   * Warteschlange, die ein Player tatsächlich spielt. Ein an einen anderen MA-Player gekoppelter
+   * Player (`synced_to`) behält eine eigene, dann stillstehende Queue (alter Titel, weiterlaufende
+   * Zeit) — angezeigt und gesteuert wird deshalb die des Leiters.
+   */
+  _queueOwner(i) {
+    var t;
+    if (!i) return null;
+    const e = (t = this._players.find((s) => s.player_id === i)) == null ? void 0 : t.synced_to;
+    return e && this._queues.some((s) => s.queue_id === e) ? e : i;
+  }
+  /** Queue-ID des gewählten Players (bei Kopplung: des Leiters). */
+  get _queueId() {
+    return this._queueOwner(this._selectedPlayerId);
   }
   get _currentPlayer() {
     return this._players.find((i) => i.player_id === this._selectedPlayerId) ?? null;
@@ -3305,13 +3321,13 @@ let _ = class extends q {
     i().then(() => this._refreshQueues());
   }
   _onPlayPause() {
-    this._backend && this._selectedPlayerId && this._cmd(() => this._backend.playPause(this._selectedPlayerId));
+    this._backend && this._selectedPlayerId && this._cmd(() => this._backend.playPause(this._queueId));
   }
   _onNext() {
-    this._backend && this._selectedPlayerId && this._cmd(() => this._backend.next(this._selectedPlayerId));
+    this._backend && this._selectedPlayerId && this._cmd(() => this._backend.next(this._queueId));
   }
   _onPrevious() {
-    this._backend && this._selectedPlayerId && this._cmd(() => this._backend.previous(this._selectedPlayerId));
+    this._backend && this._selectedPlayerId && this._cmd(() => this._backend.previous(this._queueId));
   }
   _onShuffle() {
     const i = this._currentQueue;
@@ -3335,7 +3351,9 @@ let _ = class extends q {
     this._backend.setVolume(e.player_id, s);
   }
   async _onSelectPlayer(i) {
-    this._userSelected = !0, this._playerMenuOpen = !1, this._setSelectedPlayer(i), await this._refreshQueues(), await this._refreshQueueItems(i);
+    this._userSelected = !0, this._playerMenuOpen = !1, this._setSelectedPlayer(i), await this._refreshQueues();
+    const e = this._queueId;
+    e && await this._refreshQueueItems(e);
   }
   /** Quelle eines (namespaced) Player-IDs — zum Erkennen von MA↔LMS-Wechseln. */
   _sourceOf(i) {
@@ -3346,12 +3364,12 @@ let _ = class extends q {
     this._browseCache.clear(), this._browseStack = [], this._browseItems = [], this._browseError = null, this._browseLoading = !1, this._browseViewOverride = null, this._browseGeneration++, this._tab === "browse" && this._loadBrowse(void 0);
   }
   _onQueueItemClick(i) {
-    this._backend && this._selectedPlayerId && this._backend.playIndex(this._selectedPlayerId, i).then(() => this._refreshQueues());
+    this._backend && this._selectedPlayerId && this._backend.playIndex(this._queueId, i).then(() => this._refreshQueues());
   }
   _onProgressClick(i, e) {
     if (!e || !this._selectedPlayerId || !this._backend) return;
     const t = i.currentTarget, s = Math.round(i.offsetX / t.clientWidth * e);
-    this._backend.seek(this._selectedPlayerId, s);
+    this._backend.seek(this._queueId, s);
   }
   // --- Player helpers (Identität, Features, Power) ---
   _playerName(i) {
@@ -3409,13 +3427,13 @@ let _ = class extends q {
     const s = this._queueItems[t];
     if (!s) return;
     const r = e - t;
-    this._backend.moveQueueItem(this._selectedPlayerId, s.queue_item_id, r).then(() => this._refreshQueueItems(this._selectedPlayerId));
+    this._backend.moveQueueItem(this._queueId, s.queue_item_id, r).then(() => this._refreshQueueItems(this._queueId));
   }
   _onQueueDragEnd() {
     this._dragIndex = null, this._dragOverIndex = null;
   }
   _onRemoveQueueItem(i, e) {
-    i.stopPropagation(), !(!this._backend || !this._selectedPlayerId) && this._backend.deleteQueueItem(this._selectedPlayerId, e.queue_item_id).then(() => this._refreshQueueItems(this._selectedPlayerId));
+    i.stopPropagation(), !(!this._backend || !this._selectedPlayerId) && this._backend.deleteQueueItem(this._queueId, e.queue_item_id).then(() => this._refreshQueueItems(this._queueId));
   }
   // --- Render ---
   render() {
@@ -3569,7 +3587,7 @@ let _ = class extends q {
   _renderPlayerMenu() {
     const i = this._selectable(), e = i.filter((l) => !l.isGroup), t = i.filter((l) => l.isGroup), s = t.length > 0, r = this._currentPlayer, n = this._supports(r, F.SET_MEMBERS), a = (l) => {
       var b;
-      const o = l.id === this._selectedPlayerId, c = l.player, d = c ? c.playback_state === "playing" : ((b = this._queues.find((v) => v.queue_id === l.id)) == null ? void 0 : b.state) === "playing", p = !!c && this._supports(c, F.POWER), m = c ? this._isPlayerOn(c) : !0, f = c ? this._playerVisual(c) : { kind: "mdi", icon: "mdi:speaker" };
+      const o = l.id === this._selectedPlayerId, c = l.player, d = c ? c.playback_state === "playing" : ((b = this._queues.find((v) => v.queue_id === this._queueOwner(l.id))) == null ? void 0 : b.state) === "playing", p = !!c && this._supports(c, F.POWER), m = c ? this._isPlayerOn(c) : !0, f = c ? this._playerVisual(c) : { kind: "mdi", icon: "mdi:speaker" };
       return h`
         <div
           class="player-menu-item ${o ? "active" : ""}"
@@ -3853,7 +3871,7 @@ let _ = class extends q {
   _playUri(i, e) {
     if (!this._selectedPlayerId || !this._backend) return;
     const t = e === "play" ? "replace" : e;
-    this._backend.playMedia(this._selectedPlayerId, i, t).then(() => this._refreshQueues()).catch((s) => this._showToast(String(s instanceof Error ? s.message : s))), e === "play" ? this._tab = "playing" : this._showToast(
+    this._backend.playMedia(this._queueId, i, t).then(() => this._refreshQueues()).catch((s) => this._showToast(String(s instanceof Error ? s.message : s))), e === "play" ? this._tab = "playing" : this._showToast(
       e === "next" ? "Als Nächstes hinzugefügt" : "Zur Warteschlange hinzugefügt"
     );
   }
@@ -4352,7 +4370,7 @@ y([
   g()
 ], _.prototype, "_everConnected", 2);
 _ = y([
-  Ce("ha-mass-card")
+  Me("ha-mass-card")
 ], _);
 window.customCards = window.customCards ?? [];
 window.customCards.push({

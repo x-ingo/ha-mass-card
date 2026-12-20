@@ -274,11 +274,11 @@ export class HaMassCard extends LitElement {
           this._scheduleRefresh({ queues: true });
           break;
         case "queue-items":
-          if (event.playerId === this._selectedPlayerId) this._scheduleRefresh({ items: true });
+          if (event.playerId === this._queueId) this._scheduleRefresh({ items: true });
           break;
         case "elapsed":
           // rein lokaler State, kein Netzwerk-Refresh
-          if (event.playerId === this._selectedPlayerId) {
+          if (event.playerId === this._queueId) {
             this._elapsed = event.elapsed;
             this._lastElapsedUpdated = Date.now();
           }
@@ -305,7 +305,7 @@ export class HaMassCard extends LitElement {
     await this._refreshPlayers();
     await this._refreshQueues();
     this._ensureSelection();
-    if (this._selectedPlayerId) await this._refreshQueueItems(this._selectedPlayerId);
+    if (this._queueId) await this._refreshQueueItems(this._queueId);
     this._startProgressTimer();
   }
 
@@ -376,7 +376,7 @@ export class HaMassCard extends LitElement {
       if (p.queues) await this._refreshQueues();
       // Auswahl nachziehen, falls das gewählte Gerät weggefallen/dazugekommen ist.
       if (p.players || p.queues) this._ensureSelection();
-      if (p.items && this._selectedPlayerId) this._refreshQueueItems(this._selectedPlayerId);
+      if (p.items && this._queueId) this._refreshQueueItems(this._queueId);
     }, 250);
   }
 
@@ -392,7 +392,25 @@ export class HaMassCard extends LitElement {
   }
 
   private get _currentQueue(): PlayerQueue | null {
-    return this._queues.find((q) => q.queue_id === this._selectedPlayerId) ?? null;
+    const id = this._queueId;
+    return this._queues.find((q) => q.queue_id === id) ?? null;
+  }
+
+  /**
+   * Warteschlange, die ein Player tatsächlich spielt. Ein an einen anderen MA-Player gekoppelter
+   * Player (`synced_to`) behält eine eigene, dann stillstehende Queue (alter Titel, weiterlaufende
+   * Zeit) — angezeigt und gesteuert wird deshalb die des Leiters.
+   */
+  private _queueOwner(playerId: string | null): string | null {
+    if (!playerId) return null;
+    const leader = this._players.find((p) => p.player_id === playerId)?.synced_to;
+    if (leader && this._queues.some((q) => q.queue_id === leader)) return leader;
+    return playerId;
+  }
+
+  /** Queue-ID des gewählten Players (bei Kopplung: des Leiters). */
+  private get _queueId(): string | null {
+    return this._queueOwner(this._selectedPlayerId);
   }
 
   private get _currentPlayer(): Player | null {
@@ -490,15 +508,15 @@ export class HaMassCard extends LitElement {
 
   private _onPlayPause() {
     if (this._backend && this._selectedPlayerId)
-      this._cmd(() => this._backend!.playPause(this._selectedPlayerId!));
+      this._cmd(() => this._backend!.playPause(this._queueId!));
   }
   private _onNext() {
     if (this._backend && this._selectedPlayerId)
-      this._cmd(() => this._backend!.next(this._selectedPlayerId!));
+      this._cmd(() => this._backend!.next(this._queueId!));
   }
   private _onPrevious() {
     if (this._backend && this._selectedPlayerId)
-      this._cmd(() => this._backend!.previous(this._selectedPlayerId!));
+      this._cmd(() => this._backend!.previous(this._queueId!));
   }
   private _onShuffle() {
     const q = this._currentQueue;
@@ -532,7 +550,8 @@ export class HaMassCard extends LitElement {
     this._playerMenuOpen = false;
     this._setSelectedPlayer(playerId); // aktualisiert Quelle + setzt Browse bei Quellenwechsel zurück
     await this._refreshQueues();
-    await this._refreshQueueItems(playerId);
+    const qid = this._queueId;
+    if (qid) await this._refreshQueueItems(qid);
   }
 
   /** Quelle eines (namespaced) Player-IDs — zum Erkennen von MA↔LMS-Wechseln. */
@@ -554,14 +573,14 @@ export class HaMassCard extends LitElement {
 
   private _onQueueItemClick(index: number) {
     if (this._backend && this._selectedPlayerId)
-      this._backend.playIndex(this._selectedPlayerId, index).then(() => this._refreshQueues());
+      this._backend.playIndex(this._queueId!, index).then(() => this._refreshQueues());
   }
 
   private _onProgressClick(e: MouseEvent, duration: number) {
     if (!duration || !this._selectedPlayerId || !this._backend) return;
     const bar = e.currentTarget as HTMLElement;
     const pos = Math.round((e.offsetX / bar.clientWidth) * duration);
-    this._backend.seek(this._selectedPlayerId, pos);
+    this._backend.seek(this._queueId!, pos);
   }
 
   // --- Player helpers (Identität, Features, Power) ---
@@ -671,8 +690,8 @@ export class HaMassCard extends LitElement {
     if (!item) return;
     const posShift = targetIdx - src;
     this._backend
-      .moveQueueItem(this._selectedPlayerId, item.queue_item_id, posShift)
-      .then(() => this._refreshQueueItems(this._selectedPlayerId!));
+      .moveQueueItem(this._queueId!, item.queue_item_id, posShift)
+      .then(() => this._refreshQueueItems(this._queueId!));
   }
 
   private _onQueueDragEnd() {
@@ -684,8 +703,8 @@ export class HaMassCard extends LitElement {
     e.stopPropagation();
     if (!this._backend || !this._selectedPlayerId) return;
     this._backend
-      .deleteQueueItem(this._selectedPlayerId, item.queue_item_id)
-      .then(() => this._refreshQueueItems(this._selectedPlayerId!));
+      .deleteQueueItem(this._queueId!, item.queue_item_id)
+      .then(() => this._refreshQueueItems(this._queueId!));
   }
 
   // --- Render ---
@@ -902,7 +921,7 @@ export class HaMassCard extends LitElement {
       const p = e.player;
       const playing = p
         ? p.playback_state === "playing"
-        : this._queues.find((q) => q.queue_id === e.id)?.state === "playing";
+        : this._queues.find((q) => q.queue_id === this._queueOwner(e.id))?.state === "playing";
       const hasPower = !!p && this._supports(p, PlayerFeature.POWER);
       const on = p ? this._isPlayerOn(p) : true;
       const visual: Visual = p ? this._playerVisual(p) : { kind: "mdi", icon: "mdi:speaker" };
@@ -1291,7 +1310,7 @@ export class HaMassCard extends LitElement {
     // "Jetzt spielen" soll die Queue ersetzen (REPLACE), nicht nur einfügen (PLAY).
     const maOption = option === "play" ? "replace" : option;
     this._backend
-      .playMedia(this._selectedPlayerId, uri, maOption)
+      .playMedia(this._queueId!, uri, maOption)
       .then(() => this._refreshQueues())
       .catch((err) => this._showToast(String(err instanceof Error ? err.message : err)));
 

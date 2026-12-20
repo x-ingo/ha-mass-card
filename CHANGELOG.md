@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.14.1] - 2026-12-20
+
+### Fixed
+- Synced MA players (`synced_to` another player) now show and control the leader's queue.
+  Their own queue stays idle while grouped, so the card showed a stale item (e.g. an old radio
+  station with ever-growing elapsed time, play button instead of pause, no cover). Transport,
+  seek, queue editing, playing from Browse and the "playing" marker in the player list follow
+  the leader.
+
 ## [0.14.0] - 2026-12-20
 
 ### Added
