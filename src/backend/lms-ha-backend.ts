@@ -121,7 +121,12 @@ export function mapBrowseChild(c: HaBrowseMedia, origin: string): BrowseItem | n
   else if (expandable) mediaType = "folder";
   else mediaType = leafTypeFor(c.media_class);
 
-  const item: BrowseItem = { media_type: mediaType, item_id: c.media_content_id, name: c.title, image };
+  const item: BrowseItem = {
+    media_type: mediaType,
+    item_id: c.media_content_id,
+    name: c.title,
+    image,
+  };
   if (mediaType === "folder") item.path = encoded;
   else item.uri = encoded;
   return item;
@@ -190,7 +195,13 @@ export function mapRawItem(it: LmsRawItem, appCmd: string): BrowseItem | null {
   // Navigierbarer Container → Ordner (raw weiterbrowsen). Hat er eine eigene URL
   // (z. B. spotify://album:…), zusätzlich als Play-Ziel hinterlegen (F4).
   if (it.hasitems) {
-    const item: BrowseItem = { media_type: "folder", item_id: id, name, image, path: encodeMedia(ct, id) };
+    const item: BrowseItem = {
+      media_type: "folder",
+      item_id: id,
+      name,
+      image,
+      path: encodeMedia(ct, id),
+    };
     if (url) item.uri = encodeMedia("music", url);
     return item;
   }
@@ -278,7 +289,8 @@ export function mapHaPlayer(
     available: st.state !== "unavailable",
     powered: hasPower ? st.state !== "off" : null,
     volume_level: vol === null ? null : Math.round(vol * 100),
-    volume_muted: typeof a["is_volume_muted"] === "boolean" ? (a["is_volume_muted"] as boolean) : null,
+    volume_muted:
+      typeof a["is_volume_muted"] === "boolean" ? (a["is_volume_muted"] as boolean) : null,
     playback_state: mapPlaybackState(st.state),
     active_source: null,
     supported_features: features,
@@ -468,8 +480,7 @@ export class LmsHaBackend implements Backend {
 
   constructor(entityIds: string[], origin?: string) {
     this.entityIds = entityIds;
-    this._origin =
-      origin ?? (typeof location !== "undefined" ? location.origin : "");
+    this._origin = origin ?? (typeof location !== "undefined" ? location.origin : "");
   }
 
   // --- Lifecycle ---
@@ -606,7 +617,9 @@ export class LmsHaBackend implements Backend {
   /** Billiger Fingerabdruck eines query_result (Suchergebnis), um „neu" von „alt" zu trennen. */
   private _qrSig(qr: Record<string, unknown> | undefined): string {
     if (!qr) return "∅";
-    const loop = Array.isArray(qr["loop_loop"]) ? (qr["loop_loop"] as Record<string, unknown>[]) : null;
+    const loop = Array.isArray(qr["loop_loop"])
+      ? (qr["loop_loop"] as Record<string, unknown>[])
+      : null;
     return `${qr["count"]}|${qr["title"] ?? ""}|${loop ? loop.length : -1}|${loop?.[0]?.["id"] ?? ""}`;
   }
 
@@ -629,7 +642,9 @@ export class LmsHaBackend implements Backend {
     const pollWasActive = !!this._queuePollTimer;
     this._stopQueuePoll();
     const before = this._qrSig(
-      this._hass?.states?.[entityId]?.attributes["query_result"] as Record<string, unknown> | undefined,
+      this._hass?.states?.[entityId]?.attributes["query_result"] as
+        | Record<string, unknown>
+        | undefined,
     );
     const resumePoll = () => {
       const eid = this._activeEntityId;
@@ -790,7 +805,9 @@ export class LmsHaBackend implements Backend {
       const linkId = link ? decodeMedia(link.path)?.contentId : undefined;
       if (linkId) {
         try {
-          hit = (await this._rawBrowse(entityId, app, linkId)).find((i) => i.media_type === "search");
+          hit = (await this._rawBrowse(entityId, app, linkId)).find(
+            (i) => i.media_type === "search",
+          );
         } catch {
           /* nächste App */
         }
@@ -812,9 +829,7 @@ export class LmsHaBackend implements Backend {
     if (searchTerm) params.push("search:" + searchTerm);
     const qr = await this._rawQuery(entityId, appCmd, params);
     const loop = Array.isArray(qr?.["loop_loop"]) ? (qr["loop_loop"] as LmsRawItem[]) : [];
-    return loop
-      .map((it) => mapRawItem(it, appCmd))
-      .filter((i): i is BrowseItem => i !== null);
+    return loop.map((it) => mapRawItem(it, appCmd)).filter((i): i is BrowseItem => i !== null);
   }
 
   /**

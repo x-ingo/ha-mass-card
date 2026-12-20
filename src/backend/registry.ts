@@ -224,7 +224,9 @@ export class BackendRegistry implements Backend {
     return this._route(id)?.setPower(id, on) ?? Promise.resolve();
   }
   setMembers(targetPlayerId: string, add: string[], remove: string[]): Promise<void> {
-    return this._route(targetPlayerId)?.setMembers(targetPlayerId, add, remove) ?? Promise.resolve();
+    return (
+      this._route(targetPlayerId)?.setMembers(targetPlayerId, add, remove) ?? Promise.resolve()
+    );
   }
   ungroup(id: string): Promise<void> {
     return this._route(id)?.ungroup(id) ?? Promise.resolve();

@@ -326,15 +326,21 @@ describe("updateHass: queue-items-Event bei Playlist-Änderung", () => {
     });
 
     // 1. Update = initial (markiert nur verbunden, kein Event).
-    backend.updateHass(stateWith({ playlist_timestamp: 1, playlist_cur_index: 0, playlist_loop: [{}] }));
+    backend.updateHass(
+      stateWith({ playlist_timestamp: 1, playlist_cur_index: 0, playlist_loop: [{}] }),
+    );
     expect(events).toEqual([]);
 
     // Playlist mutiert (timestamp + Länge) → genau ein queue-items-Event für diesen Player.
-    backend.updateHass(stateWith({ playlist_timestamp: 2, playlist_cur_index: 0, playlist_loop: [{}, {}] }));
+    backend.updateHass(
+      stateWith({ playlist_timestamp: 2, playlist_cur_index: 0, playlist_loop: [{}, {}] }),
+    );
     expect(events).toEqual([nsId("media_player.arzi")]);
 
     // Gleiche Queue, nur erneuter Push → kein weiteres queue-items-Event.
-    backend.updateHass(stateWith({ playlist_timestamp: 2, playlist_cur_index: 0, playlist_loop: [{}, {}] }));
+    backend.updateHass(
+      stateWith({ playlist_timestamp: 2, playlist_cur_index: 0, playlist_loop: [{}, {}] }),
+    );
     expect(events).toEqual([nsId("media_player.arzi")]);
   });
 });
@@ -364,7 +370,10 @@ describe("mapBrowseChild", () => {
   });
 
   it("expandierbar + spielbar (Album) → NAV-Typ mit uri", () => {
-    const i = mapBrowseChild(child({ media_class: "album", can_expand: true, can_play: true }), "http://ha");
+    const i = mapBrowseChild(
+      child({ media_class: "album", can_expand: true, can_play: true }),
+      "http://ha",
+    );
     expect(i?.media_type).toBe("album");
     expect(i?.uri).toBe(encodeMedia("ct", "ci"));
     expect(i?.path).toBeUndefined();
@@ -429,7 +438,9 @@ describe("Browse/Play über hass", () => {
     const ws: WsMsg[] = [];
     const calls: { service: string; data?: Record<string, unknown> }[] = [];
     const hass = {
-      states: { "media_player.arzi": { entity_id: "media_player.arzi", state: "idle", attributes: {} } },
+      states: {
+        "media_player.arzi": { entity_id: "media_player.arzi", state: "idle", attributes: {} },
+      },
       callWS: (msg: WsMsg) => {
         ws.push(msg);
         return Promise.resolve(browseResult);
@@ -450,7 +461,13 @@ describe("Browse/Play über hass", () => {
       media_content_type: "library",
       media_content_id: "",
       children: [
-        { title: "Apps", media_class: "app", media_content_type: "apps", media_content_id: "apps", can_expand: true },
+        {
+          title: "Apps",
+          media_class: "app",
+          media_content_type: "apps",
+          media_content_id: "apps",
+          can_expand: true,
+        },
       ],
     });
     const items = await backend.browse();
@@ -462,7 +479,11 @@ describe("Browse/Play über hass", () => {
 
   it("playMedia dekodiert uri → media_player.play_media mit enqueue + frischer Queue-Poll", async () => {
     const { backend, calls } = mk({ title: "x", media_content_type: "", media_content_id: "" });
-    await backend.playMedia(nsId("media_player.arzi"), encodeMedia("app-spotty", "spotify:track:1"), "replace");
+    await backend.playMedia(
+      nsId("media_player.arzi"),
+      encodeMedia("app-spotty", "spotify:track:1"),
+      "replace",
+    );
     // Erster Call = play_media; danach sofortiger call_query status (Queue-Tab zieht nach).
     expect(calls[0]).toEqual({
       service: "play_media",
@@ -475,7 +496,11 @@ describe("Browse/Play über hass", () => {
     });
     expect(calls[1]).toEqual({
       service: "call_query",
-      data: { entity_id: "media_player.arzi", command: "status", parameters: ["0", "999", "tags:acdgKlNuxJ"] },
+      data: {
+        entity_id: "media_player.arzi",
+        command: "status",
+        parameters: ["0", "999", "tags:acdgKlNuxJ"],
+      },
     });
   });
 });
@@ -561,7 +586,11 @@ describe("Queue-Editing über squeezebox.call_method", () => {
   const sqz = (command: string, parameters: unknown[]) => ({
     domain: "squeezebox",
     service: "call_method",
-    data: { entity_id: "media_player.arzi", command: "playlist", parameters: [command, ...parameters] },
+    data: {
+      entity_id: "media_player.arzi",
+      command: "playlist",
+      parameters: [command, ...parameters],
+    },
   });
 
   it("getQueueItems liest die aktuelle query_result-Queue (reiner Read)", async () => {
@@ -597,7 +626,11 @@ describe("Queue-Editing über squeezebox.call_method", () => {
     expect(calls[0]).toEqual({
       domain: "squeezebox",
       service: "call_query",
-      data: { entity_id: "media_player.arzi", command: "status", parameters: ["0", "999", "tags:acdgKlNuxJ"] },
+      data: {
+        entity_id: "media_player.arzi",
+        command: "status",
+        parameters: ["0", "999", "tags:acdgKlNuxJ"],
+      },
     });
     backend.disconnect(); // Poll-Timer stoppen (sonst offener Interval im Test)
   });
@@ -705,7 +738,9 @@ describe("Globale Suche / MA-Player über HA", () => {
 
   it("playMedia lehnt rohe URI auf Squeezebox ab", async () => {
     const { backend } = mkHass("squeezebox");
-    await expect(backend.playMedia(nsId("media_player.x"), "spotify--abc://album/1", "play")).rejects.toThrow();
+    await expect(
+      backend.playMedia(nsId("media_player.x"), "spotify--abc://album/1", "play"),
+    ).rejects.toThrow();
   });
 
   it("canGlobalSearch nur für aktive Squeezebox", () => {

@@ -116,7 +116,8 @@ export class HaMassCard extends LitElement {
 
   setConfig(config: CardConfig): void {
     const hasUrl = !!config && typeof config.url === "string" && !!config.url.trim();
-    const hasHaPlayers = !!config && Array.isArray(config.ha_players) && config.ha_players.length > 0;
+    const hasHaPlayers =
+      !!config && Array.isArray(config.ha_players) && config.ha_players.length > 0;
     if (!hasUrl && !hasHaPlayers) {
       throw new Error(
         "ha-mass-card: 'url' (Music-Assistant-WebSocket) oder 'ha_players' " +
@@ -210,7 +211,10 @@ export class HaMassCard extends LitElement {
     const cur = list?.querySelector<HTMLElement>(".q-item.current");
     if (!list || !cur) return;
     this._queueScrolled = true;
-    list.scrollTop = Math.max(0, cur.offsetTop - list.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2);
+    list.scrollTop = Math.max(
+      0,
+      cur.offsetTop - list.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2,
+    );
   }
 
   // --- Client init ---
@@ -701,7 +705,8 @@ export class HaMassCard extends LitElement {
     const tab = this._effectiveTab;
     // Weichgezeichnetes Cover als Hintergrund auf allen Tabs → Tabwechsel wirkt nicht „springend".
     const coverUrl = this._imageUrl(
-      this._currentQueue?.current_item?.image ?? this._currentQueue?.current_item?.media_item?.image,
+      this._currentQueue?.current_item?.image ??
+        this._currentQueue?.current_item?.media_item?.image,
       512,
     );
     return html`
@@ -791,13 +796,21 @@ export class HaMassCard extends LitElement {
                 }}
               >
                 <ha-icon
-                  icon=${vol === 0 ? "mdi:volume-off" : vol < 40 ? "mdi:volume-medium" : "mdi:volume-high"}
+                  icon=${vol === 0
+                    ? "mdi:volume-off"
+                    : vol < 40
+                      ? "mdi:volume-medium"
+                      : "mdi:volume-high"}
                 ></ha-icon>
                 <span class="vol-pct">${Math.round(vol)}%</span>
               </button>
               ${this._volOpen
                 ? html`<div class="vol-pop">
-                    <button class="icon-btn vol-step" title="Leiser (−5)" @click=${() => this._stepVolume(-5)}>
+                    <button
+                      class="icon-btn vol-step"
+                      title="Leiser (−5)"
+                      @click=${() => this._stepVolume(-5)}
+                    >
                       <ha-icon icon="mdi:volume-low"></ha-icon>
                     </button>
                     <input
@@ -807,7 +820,11 @@ export class HaMassCard extends LitElement {
                       .value=${String(vol)}
                       @change=${this._onVolumeChange}
                     />
-                    <button class="icon-btn vol-step" title="Lauter (+5)" @click=${() => this._stepVolume(5)}>
+                    <button
+                      class="icon-btn vol-step"
+                      title="Lauter (+5)"
+                      @click=${() => this._stepVolume(5)}
+                    >
                       <ha-icon icon="mdi:volume-high"></ha-icon>
                     </button>
                   </div>`
@@ -1004,7 +1021,9 @@ export class HaMassCard extends LitElement {
         <div class="cover-area">
           ${imageUrl
             ? html`<img class="cover" src=${imageUrl} alt="" />`
-            : html`<div class="cover cover-placeholder"><ha-icon icon="mdi:music-note"></ha-icon></div>`}
+            : html`<div class="cover cover-placeholder">
+                <ha-icon icon="mdi:music-note"></ha-icon>
+              </div>`}
         </div>
 
         <!-- Titel / von Künstler / aus Album -->
@@ -1013,7 +1032,9 @@ export class HaMassCard extends LitElement {
           ${artist
             ? html`<div class="track-sub"><span class="pre">von</span> ${artist}</div>`
             : nothing}
-          ${album ? html`<div class="track-sub"><span class="pre">aus</span> ${album}</div>` : nothing}
+          ${album
+            ? html`<div class="track-sub"><span class="pre">aus</span> ${album}</div>`
+            : nothing}
         </div>
 
         <!-- Fortschritt -->
@@ -1084,11 +1105,7 @@ export class HaMassCard extends LitElement {
             <div class="sub-info-2">${total ? this._formatTime(total) : ""}</div>
           </div>
           <span class="browse-spacer"></span>
-          <button
-            class="icon-btn ${shuffle ? "" : "off"}"
-            title="Zufall"
-            @click=${this._onShuffle}
-          >
+          <button class="icon-btn ${shuffle ? "" : "off"}" title="Zufall" @click=${this._onShuffle}>
             <ha-icon icon=${shuffle ? "mdi:shuffle-variant" : "mdi:shuffle-disabled"}></ha-icon>
           </button>
           <button
@@ -1378,7 +1395,10 @@ export class HaMassCard extends LitElement {
     if (!term || (!path && !this._searchGlobal)) return;
     this._searchOpen = false;
     // Neue Browse-Ebene für die Treffer; Parameter merken (Zurück-Navigation re-runnt die Suche).
-    this._browseStack = [...this._browseStack, { path: undefined, name: `Suche: ${term}`, search: { path, term } }];
+    this._browseStack = [
+      ...this._browseStack,
+      { path: undefined, name: `Suche: ${term}`, search: { path, term } },
+    ];
     await this._loadSearch({ path, term });
   }
 
@@ -1610,7 +1630,9 @@ export class HaMassCard extends LitElement {
 
     return html`
       <div class="browse-item" @click=${() => this._onBrowseItem(item)}>
-        <div class="browse-item-art">${this._renderVisual(visual, "browse-art-vis", this._mediaTypeIcon(item.media_type))}</div>
+        <div class="browse-item-art">
+          ${this._renderVisual(visual, "browse-art-vis", this._mediaTypeIcon(item.media_type))}
+        </div>
         <div class="browse-item-info">
           <span class="browse-item-name">${name}</span>
           ${subtitle ? html`<span class="browse-item-sub">${subtitle}</span>` : nothing}

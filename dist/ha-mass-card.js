@@ -2193,7 +2193,12 @@ function xt(i, e) {
   const r = L(i.media_content_type, i.media_content_id), n = Qe(i.thumbnail, e), a = n ? { type: "thumb", path: n, provider: "", remotely_accessible: !0 } : void 0;
   let l;
   t && s ? l = vt(i.media_class) : t ? l = "folder" : l = wt(i.media_class);
-  const o = { media_type: l, item_id: i.media_content_id, name: i.title, image: a };
+  const o = {
+    media_type: l,
+    item_id: i.media_content_id,
+    name: i.title,
+    image: a
+  };
   return l === "folder" ? o.path = r : o.uri = r, o;
 }
 function Oe(i) {
@@ -2214,7 +2219,13 @@ function $t(i, e) {
   if (i.isaudio && l)
     return { media_type: "track", item_id: t, name: s, image: a, uri: L("music", l) };
   if (i.hasitems) {
-    const o = { media_type: "folder", item_id: t, name: s, image: a, path: L(r, t) };
+    const o = {
+      media_type: "folder",
+      item_id: t,
+      name: s,
+      image: a,
+      path: L(r, t)
+    };
     return l && (o.uri = L("music", l)), o;
   }
   return null;
@@ -2567,7 +2578,9 @@ class Tt {
       const a = n ? void 0 : r.find((o) => /such|search/i.test(o.name)), l = a ? (t = V(a.path)) == null ? void 0 : t.contentId : void 0;
       if (l)
         try {
-          n = (await this._rawBrowse(e, s, l)).find((o) => o.media_type === "search");
+          n = (await this._rawBrowse(e, s, l)).find(
+            (o) => o.media_type === "search"
+          );
         } catch {
         }
       if (n != null && n.path) return this._searchNode = n.path;
@@ -3129,7 +3142,10 @@ let _ = class extends q {
     }
     if (this._queueScrolled) return;
     const i = this.renderRoot.querySelector(".queue-list"), e = i == null ? void 0 : i.querySelector(".q-item.current");
-    !i || !e || (this._queueScrolled = !0, i.scrollTop = Math.max(0, e.offsetTop - i.offsetTop - i.clientHeight / 2 + e.offsetHeight / 2));
+    !i || !e || (this._queueScrolled = !0, i.scrollTop = Math.max(
+      0,
+      e.offsetTop - i.offsetTop - i.clientHeight / 2 + e.offsetHeight / 2
+    ));
   }
   // --- Client init ---
   async _initClient() {
@@ -3477,7 +3493,11 @@ let _ = class extends q {
                 <span class="vol-pct">${Math.round(s)}%</span>
               </button>
               ${this._volOpen ? h`<div class="vol-pop">
-                    <button class="icon-btn vol-step" title="Leiser (−5)" @click=${() => this._stepVolume(-5)}>
+                    <button
+                      class="icon-btn vol-step"
+                      title="Leiser (−5)"
+                      @click=${() => this._stepVolume(-5)}
+                    >
                       <ha-icon icon="mdi:volume-low"></ha-icon>
                     </button>
                     <input
@@ -3487,7 +3507,11 @@ let _ = class extends q {
                       .value=${String(s)}
                       @change=${this._onVolumeChange}
                     />
-                    <button class="icon-btn vol-step" title="Lauter (+5)" @click=${() => this._stepVolume(5)}>
+                    <button
+                      class="icon-btn vol-step"
+                      title="Lauter (+5)"
+                      @click=${() => this._stepVolume(5)}
+                    >
                       <ha-icon icon="mdi:volume-high"></ha-icon>
                     </button>
                   </div>` : u}
@@ -3628,7 +3652,9 @@ let _ = class extends q {
       <div class="playing-view">
         <!-- Cover -->
         <div class="cover-area">
-          ${n ? h`<img class="cover" src=${n} alt="" />` : h`<div class="cover cover-placeholder"><ha-icon icon="mdi:music-note"></ha-icon></div>`}
+          ${n ? h`<img class="cover" src=${n} alt="" />` : h`<div class="cover cover-placeholder">
+                <ha-icon icon="mdi:music-note"></ha-icon>
+              </div>`}
         </div>
 
         <!-- Titel / von Künstler / aus Album -->
@@ -3696,11 +3722,7 @@ let _ = class extends q {
             <div class="sub-info-2">${t ? this._formatTime(t) : ""}</div>
           </div>
           <span class="browse-spacer"></span>
-          <button
-            class="icon-btn ${s ? "" : "off"}"
-            title="Zufall"
-            @click=${this._onShuffle}
-          >
+          <button class="icon-btn ${s ? "" : "off"}" title="Zufall" @click=${this._onShuffle}>
             <ha-icon icon=${s ? "mdi:shuffle-variant" : "mdi:shuffle-disabled"}></ha-icon>
           </button>
           <button
@@ -3895,7 +3917,10 @@ let _ = class extends q {
   }
   async _submitSearch() {
     const i = this._searchValue.trim(), e = this._searchGlobal ? null : this._searchPath;
-    !i || !e && !this._searchGlobal || (this._searchOpen = !1, this._browseStack = [...this._browseStack, { path: void 0, name: `Suche: ${i}`, search: { path: e, term: i } }], await this._loadSearch({ path: e, term: i }));
+    !i || !e && !this._searchGlobal || (this._searchOpen = !1, this._browseStack = [
+      ...this._browseStack,
+      { path: void 0, name: `Suche: ${i}`, search: { path: e, term: i } }
+    ], await this._loadSearch({ path: e, term: i }));
   }
   async _loadSearch(i) {
     var r, n;
@@ -4050,7 +4075,9 @@ let _ = class extends q {
     const t = this._browseVisual(i, e), s = i.media_type === "folder", r = _._NAV_TYPES.has(i.media_type), n = i, a = i.name || n.sort_name || n.title || i.item_id || "—", l = n.artists, o = l != null && l.length ? l.map((m) => m.name).join(", ") : null, c = this._inGlobalSearch ? _._TYPE_LABELS[i.media_type] : void 0, d = c ? o ? `${c} · ${o}` : c : o, p = (m) => m.stopPropagation();
     return h`
       <div class="browse-item" @click=${() => this._onBrowseItem(i)}>
-        <div class="browse-item-art">${this._renderVisual(t, "browse-art-vis", this._mediaTypeIcon(i.media_type))}</div>
+        <div class="browse-item-art">
+          ${this._renderVisual(t, "browse-art-vis", this._mediaTypeIcon(i.media_type))}
+        </div>
         <div class="browse-item-info">
           <span class="browse-item-name">${a}</span>
           ${d ? h`<span class="browse-item-sub">${d}</span>` : u}
