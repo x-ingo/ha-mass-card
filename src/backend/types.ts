@@ -71,6 +71,26 @@ export interface Backend {
    * ohne App-Suche implementieren das nicht.
    */
   search?(searchPath: string, term: string): Promise<BrowseItem[]>;
+  /**
+   * Globale Suche über alle Quellen des Backends (MA: `music/search` über Bibliothek, Spotify,
+   * RadioBrowser, …). Treffer kommen flach in fester Typ-Reihenfolge (Künstler, Alben, Titel,
+   * Playlists, Radio, Podcasts, Hörbücher).
+   */
+  globalSearch?(term: string): Promise<BrowseItem[]>;
+  /**
+   * Player ist über HA eingebunden, gehört aber zu Music Assistant (Plattform
+   * `music_assistant`) → die Registry nimmt für ihn die MA-Suche, abgespielt wird über HA.
+   */
+  isMassEntity?(playerId: string): boolean;
+  /** Bietet die Quelle des aktuell gewählten Players eine globale Suche an? (Lupen-Knopf) */
+  canGlobalSearch?(): boolean;
+  /**
+   * Inhalt eines Containers (Album → Titel, Künstler → Alben, Playlist → Titel, Podcast →
+   * Folgen) direkt über die Item-API statt über `browse(uri)`. Nötig für Provider-Treffer
+   * (z. B. Spotify aus der Suche): MAs `music/browse` kennt nur Ordnerpfade und antwortet auf
+   * eine Item-URI mit „Invalid subpath". `null` = nicht zuständig → Card fällt auf browse zurück.
+   */
+  containerItems?(item: BrowseItem): Promise<BrowseItem[] | null>;
 
   // --- Transport / Wiedergabe ---
   playPause(playerId: string): Promise<void>;

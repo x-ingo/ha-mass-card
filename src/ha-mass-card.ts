@@ -70,13 +70,17 @@ export class HaMassCard extends LitElement {
     uri?: string;
     /** Medientyp des Containers (für aria-label / Tooltip). */
     mediaType?: string;
-    /** Gesetzt ⇔ Suchergebnis-Ebene → beim (Zurück-)Laden wird die Suche erneut ausgeführt. */
-    search?: { path: string; term: string };
+    /** Gesetzt ⇔ Suchergebnis-Ebene → beim (Zurück-)Laden wird die Suche erneut ausgeführt.
+     *  `path` = Such-Knoten (App-Suche, z. B. Spotty) oder null = globale Suche. */
+    search?: { path: string | null; term: string };
+    /** Container-Item (Album/Künstler/…) → Inhalt über `containerItems` statt `browse(uri)`. */
+    item?: BrowseItem;
   }[] = [];
   @state() private _browseError: string | null = null;
-  /** Such-Eingabe offen? Pfad = Such-Knoten (media_type "search"). */
+  /** Such-Eingabe offen? Pfad = Such-Knoten (media_type "search"), null = globale Suche. */
   @state() private _searchOpen = false;
   @state() private _searchPath: string | null = null;
+  @state() private _searchGlobal = false;
   @state() private _searchValue = "";
   @state() private _toast: string | null = null;
   @state() private _groupDialogOpen = false;
@@ -462,7 +466,13 @@ export class HaMassCard extends LitElement {
    * sonst lädt der Reset noch über die alte Quelle.
    */
   private _setSelectedPlayer(id: string | null): void {
-    const sourceChanged = id !== this._selectedPlayerId && this._sourceOf(id) !== this._sourceOf(this._selectedPlayerId);
+    const changed = id !== this._selectedPlayerId;
+    // Treffer der globalen Suche gehören zur Suchquelle des alten Players (MA-URIs vs. SpotOn)
+    // → bei jedem Playerwechsel verwerfen, nicht nur beim MA↔LMS-Wechsel.
+    const sourceChanged =
+      changed &&
+      (this._sourceOf(id) !== this._sourceOf(this._selectedPlayerId) ||
+        this._browseStack.some((l) => l.search?.path === null));
     this._selectedPlayerId = id;
     this._backend?.setActivePlayer?.(id);
     if (sourceChanged) this._resetBrowse();
@@ -1224,6 +1234,13 @@ export class HaMassCard extends LitElement {
 
     // Album / Artist / Playlist / Podcast → in den Inhalt navigieren.
     // Cover merken → Tracks im Inneren erben es (sie haben oft kein eigenes image).
+    // Hörbücher aus der globalen Suche haben keinen browsebaren Inhalt (Kapitel stecken im
+    // Item selbst) → direkt abspielen statt eine leere Ebene zu öffnen.
+    if (item.media_type === "audiobook" && this._inGlobalSearch && item.uri) {
+      this._quickPlay(item, "play");
+      return;
+    }
+
     if (HaMassCard._NAV_TYPES.has(item.media_type) && item.uri) {
       this._browseStack = [
         ...this._browseStack,
@@ -1233,9 +1250,10 @@ export class HaMassCard extends LitElement {
           image: this._itemImage(item) ?? undefined,
           uri: item.uri,
           mediaType: item.media_type,
+          item,
         },
       ];
-      await this._loadBrowse(item.uri);
+      await this._loadContainer(item);
       return;
     }
 
@@ -1284,14 +1302,60 @@ export class HaMassCard extends LitElement {
     const parent = stack[stack.length - 1];
     // Zurück auf eine Suchergebnis-Ebene → Suche erneut ausführen, sonst normal browsen.
     if (parent?.search) await this._loadSearch(parent.search);
+    else if (parent?.item) await this._loadContainer(parent.item);
     else await this._loadBrowse(parent?.path);
   }
 
-  // --- Suche (App-Kontext, z. B. Spotty) ---
+  /**
+   * Container-Inhalt laden: erst über die Item-API des Backends (MA: album_tracks,
+   * artist_albums, …), sonst wie bisher per `browse(uri)` (LMS, MA-Ordner).
+   */
+  private async _loadContainer(item: BrowseItem): Promise<void> {
+    const key = `item:${item.uri ?? item.item_id}`;
+    const cached = this._browseCache.get(key);
+    if (cached) {
+      this._browseItems = cached;
+      this._browseLoading = false;
+      this._browseError = null;
+      return;
+    }
+    if (!this._backend?.containerItems) {
+      await this._loadBrowse(item.uri);
+      return;
+    }
+    const gen = ++this._browseGeneration;
+    this._browseLoading = true;
+    this._browseError = null;
+    try {
+      const items = await this._backend.containerItems(item);
+      if (this._browseGeneration !== gen) return;
+      if (items === null) {
+        this._browseLoading = false;
+        await this._loadBrowse(item.uri);
+        return;
+      }
+      this._browseCache.set(key, items);
+      this._browseItems = items;
+    } catch (e) {
+      if (this._browseGeneration !== gen) return;
+      this._browseError = String(e instanceof Error ? e.message : e);
+    } finally {
+      if (this._browseGeneration === gen) this._browseLoading = false;
+    }
+  }
 
-  private _openSearch(path: string | null) {
-    if (!path) return;
+  /** Aktuelle Ebene = Treffer der globalen Suche? (Typ-Label in der Zeile, Listen-Layout) */
+  private get _inGlobalSearch(): boolean {
+    const top = this._browseStack[this._browseStack.length - 1];
+    return !!top?.search && top.search.path === null;
+  }
+
+  // --- Suche (App-Kontext, z. B. Spotty, oder global über die Quelle des Players) ---
+
+  private _openSearch(path: string | null, global = false) {
+    if (!path && !global) return;
     this._searchPath = path;
+    this._searchGlobal = global;
     this._searchValue = "";
     this._searchOpen = true;
     // Fokus ins Eingabefeld, sobald gerendert.
@@ -1305,25 +1369,32 @@ export class HaMassCard extends LitElement {
     this._searchOpen = false;
     this._searchValue = "";
     this._searchPath = null;
+    this._searchGlobal = false;
   }
 
   private async _submitSearch() {
     const term = this._searchValue.trim();
-    const path = this._searchPath;
-    if (!term || !path) return;
+    const path = this._searchGlobal ? null : this._searchPath;
+    if (!term || (!path && !this._searchGlobal)) return;
     this._searchOpen = false;
     // Neue Browse-Ebene für die Treffer; Parameter merken (Zurück-Navigation re-runnt die Suche).
     this._browseStack = [...this._browseStack, { path: undefined, name: `Suche: ${term}`, search: { path, term } }];
     await this._loadSearch({ path, term });
   }
 
-  private async _loadSearch(s: { path: string; term: string }) {
-    if (!this._backend?.search) return;
+  private async _loadSearch(s: { path: string | null; term: string }) {
+    const backend = this._backend;
+    if (!backend) return;
+    const run =
+      s.path === null
+        ? backend.globalSearch?.bind(backend, s.term)
+        : backend.search?.bind(backend, s.path, s.term);
+    if (!run) return;
     const gen = ++this._browseGeneration;
     this._browseLoading = true;
     this._browseError = null;
     try {
-      const items = await this._backend.search(s.path, s.term);
+      const items = await run();
       if (this._browseGeneration !== gen) return;
       this._browseItems = items;
     } catch (e) {
@@ -1369,6 +1440,16 @@ export class HaMassCard extends LitElement {
                 <span class="browse-title">${currentName}</span>
                 <span class="browse-spacer"></span>
                 ${showActions ? this._renderContainerActions(container!.uri!, noPlayer) : nothing}
+                ${this._backend?.canGlobalSearch?.()
+                  ? html`<button
+                      class="icon-btn"
+                      title="Musik suchen"
+                      aria-label="Musik suchen"
+                      @click=${() => this._openSearch(null, true)}
+                    >
+                      <ha-icon icon="mdi:magnify"></ha-icon>
+                    </button>`
+                  : nothing}
                 <button
                   class="icon-btn layout-btn"
                   title=${layout === "grid" ? "Als Liste anzeigen" : "Als Raster anzeigen"}
@@ -1403,7 +1484,7 @@ export class HaMassCard extends LitElement {
         class="search-input"
         type="search"
         .value=${this._searchValue}
-        placeholder="Suchbegriff…"
+        placeholder=${this._searchGlobal ? "Künstler, Album, Titel, Sender…" : "Suchbegriff…"}
         @input=${(e: Event) => (this._searchValue = (e.target as HTMLInputElement).value)}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Enter") this._submitSearch();
@@ -1516,7 +1597,14 @@ export class HaMassCard extends LitElement {
       "—";
 
     const artists = raw["artists"] as Array<{ name: string }> | undefined;
-    const subtitle = artists?.length ? artists.map((a) => a.name).join(", ") : null;
+    const artistLine = artists?.length ? artists.map((a) => a.name).join(", ") : null;
+    // Globale Suche: gemischte Typen → Typ voranstellen („Album · The Beatles").
+    const typeLabel = this._inGlobalSearch ? HaMassCard._TYPE_LABELS[item.media_type] : undefined;
+    const subtitle = typeLabel
+      ? artistLine
+        ? `${typeLabel} · ${artistLine}`
+        : typeLabel
+      : artistLine;
 
     const stop = (e: Event) => e.stopPropagation();
 
@@ -1665,8 +1753,20 @@ export class HaMassCard extends LitElement {
   }
 
   private _smartLayout(): BrowseLayout {
+    // Suchtreffer mischen Typen → Liste (mit Typ-Label) ist lesbarer als ein Raster.
+    if (this._inGlobalSearch) return "list";
     return smartBrowseLayout(this._browseItems);
   }
+
+  private static readonly _TYPE_LABELS: Record<string, string> = {
+    artist: "Künstler",
+    album: "Album",
+    track: "Titel",
+    playlist: "Playlist",
+    radio: "Radio",
+    podcast: "Podcast",
+    audiobook: "Hörbuch",
+  };
 
   private get _browseLayout(): BrowseLayout {
     return this._browseViewOverride ?? this._smartLayout();

@@ -14,6 +14,29 @@ import type {
   RepeatMode,
 } from "../mass/types.js";
 
+/** Treffer je Typ — MA sucht pro Typ getrennt, 8 hält die Liste auf dem Handy überschaubar. */
+const SEARCH_LIMIT = 8;
+/** Typ-Reihenfolge der flachen Trefferliste: [MediaType, Schlüssel in SearchResults]. */
+const SEARCH_ORDER: [string, string][] = [
+  ["artist", "artists"],
+  ["album", "albums"],
+  ["track", "tracks"],
+  ["playlist", "playlists"],
+  ["radio", "radio"],
+  ["podcast", "podcasts"],
+  ["audiobook", "audiobooks"],
+];
+/**
+ * Container-Inhalt je Typ. Künstler → nur Alben: `artist_tracks` liefert alle Titel (bei
+ * Spotify > 1000) — zu groß für die Liste; den Künstler als Ganzes spielt die Aktionsleiste.
+ */
+const CONTAINER_COMMANDS: Record<string, string> = {
+  album: "music/albums/album_tracks",
+  artist: "music/artists/artist_albums",
+  playlist: "music/playlists/playlist_tracks",
+  podcast: "music/podcasts/podcast_episodes",
+};
+
 export class MassBackend implements Backend {
   onStateChange?: () => void;
 
@@ -105,6 +128,34 @@ export class MassBackend implements Backend {
   }
   browse(path?: string): Promise<BrowseItem[]> {
     return this.client.browse(path);
+  }
+
+  // --- Globale Suche ---
+  canGlobalSearch(): boolean {
+    return this.connected;
+  }
+
+  async globalSearch(term: string): Promise<BrowseItem[]> {
+    const res = await this.client.sendCommand<Record<string, BrowseItem[] | undefined>>(
+      "music/search",
+      {
+        search_query: term,
+        media_types: SEARCH_ORDER.map(([t]) => t),
+        limit: SEARCH_LIMIT,
+      },
+    );
+    const out: BrowseItem[] = [];
+    for (const [, key] of SEARCH_ORDER) out.push(...(res?.[key] ?? []));
+    return out;
+  }
+
+  async containerItems(item: BrowseItem): Promise<BrowseItem[] | null> {
+    const provider = item.provider;
+    if (!provider || !item.item_id) return null;
+    const args = { item_id: item.item_id, provider_instance_id_or_domain: provider };
+    const cmd = CONTAINER_COMMANDS[item.media_type];
+    if (!cmd) return null;
+    return (await this.client.sendCommand<BrowseItem[]>(cmd, args)) ?? [];
   }
 
   // --- Transport / Wiedergabe ---

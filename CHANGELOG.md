@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.14.0] - 2026-12-20
+
+### Added
+- **Global music search** for Music Assistant players: magnifier button in the Browse header
+  runs `music/search` across library, Spotify, RadioBrowser etc. Results are listed by type
+  (artists, albums, tracks, playlists, radio, podcasts, audiobooks) with a type label.
+- Containers from search results open via the item API (`album_tracks`, `artist_albums`,
+  `playlist_tracks`, `podcast_episodes`) — MA's `music/browse` only knows folder paths and
+  answers item URIs with "Invalid subpath". Audiobook hits play directly.
+- Squeezebox players (LMS via HA): the same magnifier searches Spotify through the LMS app
+  SpotOn/Spotty — its search node is located automatically (root or one level below "Suche").
+- MA players that are only configured via `ha_players` (HA platform `music_assistant`) use the
+  MA search; hits are played through `media_player.play_media` with the raw MA URI.
+- Switching players discards global search results (their URIs belong to the old source).
+
 ## [0.13.1] - 2026-10-15
 
 ### Changed

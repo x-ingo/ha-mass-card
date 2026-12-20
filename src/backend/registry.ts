@@ -148,6 +148,34 @@ export class BackendRegistry implements Backend {
     return backend?.search?.(searchPath, term) ?? Promise.resolve([]);
   }
 
+  // Globale Suche — nur über die Quelle des gewählten Players: deren Treffer-URIs muss dieser
+  // Player auch abspielen können (MA-URIs auf einem LMS-Player gingen ins Leere).
+  // Ausnahme: ein MA-Player, der nur über HA (ha_players) eingebunden ist — dann sucht MA, und
+  // das LMS/HA-Backend spielt die rohe MA-URI per media_player.play_media.
+  private get _activeBackend(): Backend | undefined {
+    const id = this._activePlayerId;
+    if (!id) return undefined;
+    if (id.startsWith(LMS_PREFIX) && this.ma?.connected && this.lms?.isMassEntity?.(id)) {
+      return this.ma;
+    }
+    return this._route(id);
+  }
+
+  canGlobalSearch(): boolean {
+    const b = this._activeBackend;
+    return !!b?.globalSearch && (b.canGlobalSearch?.() ?? true);
+  }
+
+  globalSearch(term: string): Promise<BrowseItem[]> {
+    return this._activeBackend?.globalSearch?.(term) ?? Promise.resolve([]);
+  }
+
+  // Container-Inhalt — an die Quelle des Items (LMS-Pfade an LMS, alles andere an MA).
+  containerItems(item: BrowseItem): Promise<BrowseItem[] | null> {
+    const backend = isLmsMediaPath(item.path ?? item.uri) ? this.lms : this.ma;
+    return backend?.containerItems?.(item) ?? Promise.resolve(null);
+  }
+
   // --- Transport / Wiedergabe (per Player-ID geroutet) ---
 
   playPause(id: string): Promise<void> {

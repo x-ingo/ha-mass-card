@@ -663,3 +663,60 @@ describe("entitySignature", () => {
     expect(entitySignature(undefined)).toBe("∅");
   });
 });
+
+describe("Globale Suche / MA-Player über HA", () => {
+  const mkHass = (platform: string) => {
+    const calls: { domain: string; service: string; data?: Record<string, unknown> }[] = [];
+    const hass = {
+      states: { "media_player.x": { entity_id: "media_player.x", state: "idle", attributes: {} } },
+      entities: { "media_player.x": { platform } },
+      services: { squeezebox: { call_query: {}, call_method: {} } },
+      callService: (domain: string, service: string, data?: Record<string, unknown>) => {
+        calls.push({ domain, service, data });
+        return Promise.resolve();
+      },
+    } as unknown as HomeAssistant;
+    const backend = new LmsHaBackend(["media_player.x"], "http://ha");
+    backend.updateHass(hass);
+    return { backend, calls };
+  };
+
+  it("isMassEntity erkennt die Plattform music_assistant", () => {
+    expect(mkHass("music_assistant").backend.isMassEntity(nsId("media_player.x"))).toBe(true);
+    expect(mkHass("squeezebox").backend.isMassEntity(nsId("media_player.x"))).toBe(false);
+  });
+
+  it("playMedia spielt rohe MA-URI auf MA-Entity direkt (ohne Queue-Poll)", async () => {
+    const { backend, calls } = mkHass("music_assistant");
+    await backend.playMedia(nsId("media_player.x"), "spotify--abc://album/1", "replace");
+    expect(calls).toEqual([
+      {
+        domain: "media_player",
+        service: "play_media",
+        data: {
+          entity_id: "media_player.x",
+          media_content_id: "spotify--abc://album/1",
+          media_content_type: "music",
+          enqueue: "replace",
+        },
+      },
+    ]);
+  });
+
+  it("playMedia lehnt rohe URI auf Squeezebox ab", async () => {
+    const { backend } = mkHass("squeezebox");
+    await expect(backend.playMedia(nsId("media_player.x"), "spotify--abc://album/1", "play")).rejects.toThrow();
+  });
+
+  it("canGlobalSearch nur für aktive Squeezebox", () => {
+    const sq = mkHass("squeezebox").backend;
+    expect(sq.canGlobalSearch()).toBe(false); // kein Player aktiv
+    sq.setActivePlayer(nsId("media_player.x"));
+    expect(sq.canGlobalSearch()).toBe(true);
+    sq.disconnect();
+    const ma = mkHass("music_assistant").backend;
+    ma.setActivePlayer(nsId("media_player.x"));
+    expect(ma.canGlobalSearch()).toBe(false);
+    ma.disconnect();
+  });
+});

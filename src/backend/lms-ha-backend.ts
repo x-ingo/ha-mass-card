@@ -37,6 +37,8 @@ const LMS_MEDIA_MARKER = "lmsmedia:";
 const QUEUE_POLL_MS = 5000;
 /** Obergrenze für rohes App-Browse/Suche (`<app> items 0 N`). */
 const RAW_BROWSE_LIMIT = 200;
+/** LMS-Apps mit Spotify-Suche (globale Suche), in Vorzugsreihenfolge. */
+const SEARCH_APPS = ["spoton", "spotty"];
 /** LMS-status-Tags: a=artist, c=coverid, d=duration, g=genre, K=artwork_url, l=album, N/u/x/J = remote-Infos. */
 const STATUS_TAGS = "tags:acdgKlNuxJ";
 
@@ -747,6 +749,57 @@ export class LmsHaBackend implements Backend {
     return this._rawBrowse(entityId, m.contentType.slice(4), m.contentId, term.trim());
   }
 
+  // --- Globale Suche (Lupe im Browse-Kopf) ---
+
+  /** Kodierter Pfad des Such-Knotens der Spotify-App; null = keine gefunden, undefined = offen. */
+  private _searchNode: string | null | undefined;
+
+  /** Nur echte Squeezeboxen (call_query) und nur, solange die Suche nicht schon scheiterte. */
+  canGlobalSearch(): boolean {
+    const eid = this._activeEntityId;
+    return !!eid && this._queueCapable(eid) && this._searchNode !== null;
+  }
+
+  isMassEntity(playerId: string): boolean {
+    return this._hass?.entities?.[entityIdOf(playerId)]?.platform === "music_assistant";
+  }
+
+  /**
+   * LMS hat keine eigene Spotify-Suche — die liefert die App (SpotOn/Spotty). Deren Such-Knoten
+   * wird einmal gesucht (Wurzel oder eine Ebene unter „Suche"), danach läuft die App-Suche.
+   */
+  async globalSearch(term: string): Promise<BrowseItem[]> {
+    const eid = this._activeEntityId;
+    if (!eid) return [];
+    const node = await this._findSearchNode(eid);
+    if (!node) throw new Error("Keine Spotify-App mit Suche auf dem LMS gefunden.");
+    return this.search(node, term);
+  }
+
+  private async _findSearchNode(entityId: string): Promise<string | null> {
+    if (this._searchNode !== undefined) return this._searchNode;
+    for (const app of SEARCH_APPS) {
+      let items: BrowseItem[];
+      try {
+        items = await this._rawBrowse(entityId, app, "");
+      } catch {
+        continue; // App nicht installiert → kein query_result → Zeitüberschreitung
+      }
+      let hit = items.find((i) => i.media_type === "search");
+      const link = hit ? undefined : items.find((i) => /such|search/i.test(i.name));
+      const linkId = link ? decodeMedia(link.path)?.contentId : undefined;
+      if (linkId) {
+        try {
+          hit = (await this._rawBrowse(entityId, app, linkId)).find((i) => i.media_type === "search");
+        } catch {
+          /* nächste App */
+        }
+      }
+      if (hit?.path) return (this._searchNode = hit.path);
+    }
+    return (this._searchNode = null);
+  }
+
   /** Rohes App-Menü über `<appCmd> items 0 N [item_id:…] [search:…] want_url:1`. */
   private async _rawBrowse(
     entityId: string,
@@ -838,8 +891,19 @@ export class LmsHaBackend implements Backend {
   // enqueue ∈ play|replace|next|add → 1:1 auf HAs MediaPlayerEnqueue.
   async playMedia(id: string, uri: string, option: PlayMediaOption): Promise<void> {
     const m = decodeMedia(uri);
-    if (!m) throw new Error("Ungültige LMS-Medien-ID.");
     const entityId = entityIdOf(id);
+    if (!m) {
+      // MA-Player, die nur über HA eingebunden sind: Treffer der MA-Suche tragen rohe MA-URIs
+      // (spotify--…://album/…), die HAs music_assistant-Integration direkt abspielt.
+      if (!this.isMassEntity(id)) throw new Error("Ungültige LMS-Medien-ID.");
+      await this._call("play_media", {
+        entity_id: entityId,
+        media_content_id: uri,
+        media_content_type: "music",
+        enqueue: option,
+      });
+      return;
+    }
     await this._call("play_media", {
       entity_id: entityId,
       media_content_id: m.contentId,
